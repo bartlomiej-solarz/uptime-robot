@@ -4,7 +4,6 @@ SiteGuard Uptime Monitor is a WordPress plugin for monitoring websites, APIs, SS
 
 It includes an admin dashboard, monitor history, incident tracking, e-mail alerts, grouped monitors and scheduled client reports.
 
-> Screenshot placeholder: add screenshots to `assets/screenshots/` and reference them here before publishing the repository.
 
 ## Features
 
