@@ -189,3 +189,8 @@ composer test
 ```
 
 The repository includes small utility tests for HTTP status policies, CSV export hardening, mail sender fallback, REST schemas and English interface regressions.
+
+
+## Current release
+
+Version 1.4.45 fixes REST permission callbacks after route registration extraction, keeps the cleaned admin CSS, and adds regression checks for route callbacks.

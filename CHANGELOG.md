@@ -2,7 +2,11 @@
 
 All notable changes to this project should be documented in this file.
 
-## [1.4.44] - 2026-05-21
+## [1.4.45] - 2026-05-21
+
+### Fixed
+- Fixed REST permission callback methods after extracting route registration into `SUM_REST_Route_Registrar`.
+- Prevented dashboard/API fatal errors caused by permission callbacks referenced on the controller but not implemented there.
 
 ### Changed
 - Removed unused admin CSS selectors for legacy/unused UI fragments.
@@ -11,6 +15,7 @@ All notable changes to this project should be documented in this file.
 
 ### Tests
 - Added a CSS cleanup regression test to prevent removed legacy selectors from returning.
+- Added a REST callback regression check so route callbacks and permission callbacks must exist on `SUM_REST_API`.
 
 ## [1.4.43] - 2026-05-21
 

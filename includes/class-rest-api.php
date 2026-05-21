@@ -53,6 +53,51 @@ class SUM_REST_API {
         return in_array($method, ['GET', 'HEAD', 'OPTIONS'], true) ? $this->can_view_uptime($request) : $this->can_edit($request);
     }
 
+    public function can_view(?WP_REST_Request $request = null): bool {
+        return $this->can_view_uptime($request);
+    }
+
+    public function can_view_uptime(?WP_REST_Request $request = null): bool {
+        return $this->access->can_view_uptime();
+    }
+
+    public function can_view_reports(?WP_REST_Request $request = null): bool {
+        return $this->access->can_view_reports();
+    }
+
+    public function can_view_monitor(?WP_REST_Request $request = null): bool {
+        if (!$this->can_view_uptime($request)) {
+            return false;
+        }
+        if (!$request) {
+            return true;
+        }
+        $monitor_id = absint($request['id'] ?? $request['monitor_id'] ?? $request->get_param('monitor_id'));
+        return $monitor_id <= 0 || $this->can_access_monitor_id($monitor_id);
+    }
+
+    public function can_view_incident(?WP_REST_Request $request = null): bool {
+        if (!$this->can_view_uptime($request)) {
+            return false;
+        }
+        if (!$request) {
+            return true;
+        }
+        return $this->can_access_incident_id(absint($request['id']));
+    }
+
+    public function can_edit(?WP_REST_Request $request = null): bool {
+        return $this->access->can_edit_monitors();
+    }
+
+    public function can_manage_settings(?WP_REST_Request $request = null): bool {
+        return $this->access->can_manage_settings();
+    }
+
+    public function can_manage_reports(?WP_REST_Request $request = null): bool {
+        return $this->access->can_manage_reports();
+    }
+
     public function dashboard(): WP_REST_Response {
         return rest_ensure_response($this->should_scope_to_assigned_monitors() ? $this->scoped_dashboard() : $this->database->dashboard());
     }

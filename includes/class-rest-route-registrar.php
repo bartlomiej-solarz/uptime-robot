@@ -234,48 +234,5 @@ class SUM_REST_Route_Registrar {
 
     }
 
-    public function can_view(?WP_REST_Request $request = null): bool {
-        return $controller->can_view_uptime($request);
-    }
 
-    public function can_view_uptime(?WP_REST_Request $request = null): bool {
-        return $controller->access->can_view_uptime();
-    }
-
-    public function can_view_reports(?WP_REST_Request $request = null): bool {
-        return $controller->access->can_view_reports();
-    }
-
-    public function can_view_monitor(?WP_REST_Request $request = null): bool {
-        if (!$controller->can_view($request)) {
-            return false;
-        }
-        if (!$request) {
-            return true;
-        }
-        $monitor_id = absint($request['id'] ?? $request['monitor_id'] ?? $request->get_param('monitor_id'));
-        return $monitor_id <= 0 || $controller->can_access_monitor_id($monitor_id);
-    }
-
-    public function can_view_incident(?WP_REST_Request $request = null): bool {
-        if (!$controller->can_view($request)) {
-            return false;
-        }
-        if (!$request) {
-            return true;
-        }
-        return $controller->can_access_incident_id(absint($request['id']));
-    }
-
-    public function can_edit(?WP_REST_Request $request = null): bool {
-        return $controller->access->can_edit_monitors();
-    }
-
-    public function can_manage_settings(?WP_REST_Request $request = null): bool {
-        return $controller->access->can_manage_settings();
-    }
-
-    public function can_manage_reports(?WP_REST_Request $request = null): bool {
-        return $controller->access->can_manage_reports();
-    }
 }
