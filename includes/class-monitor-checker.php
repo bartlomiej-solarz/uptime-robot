@@ -134,7 +134,7 @@ class SUM_Monitor_Checker {
         $last_elapsed = null;
 
         for ($attempt_number = 0; $attempt_number <= $retry_count; $attempt_number++) {
-            $browser_like = $attempt_number > 0;
+            $browser_like = $attempt_number > 0 || $this->has_content_check($monitor);
             $attempt = $this->request_http($monitor, $timeout, $browser_like);
             $last_elapsed = $attempt['elapsed'];
 
@@ -173,13 +173,17 @@ class SUM_Monitor_Checker {
 
         $start = microtime(true);
         $response = wp_remote_request((string) $monitor['url'], [
-            'method' => SUM_HTTP_Options::sanitize_method($monitor['http_method'] ?? 'GET'),
+            // Keyword checks need the response body. HEAD responses do not include
+            // page content, so content monitors always use GET even if the
+            // monitor's plain uptime method is configured as HEAD.
+            'method' => $this->has_content_check($monitor) ? 'GET' : SUM_HTTP_Options::sanitize_method($monitor['http_method'] ?? 'GET'),
             'timeout' => $timeout,
             'redirection' => !empty($monitor['follow_redirects']) ? 5 : 0,
             'reject_unsafe_urls' => true,
             'httpversion' => '1.1',
             'user-agent' => $user_agent,
             'headers' => $headers,
+            'decompress' => true,
         ]);
         $elapsed = round((microtime(true) - $start) * 1000, 2);
 
@@ -191,6 +195,12 @@ class SUM_Monitor_Checker {
 
     private function should_retry_as_browser(int $code): bool {
         return in_array($code, [403, 405, 406, 415, 429], true);
+    }
+
+    private function has_content_check(array $monitor): bool {
+        return !empty($monitor['content_check_enabled'])
+            || '' !== trim((string) ($monitor['required_keyword'] ?? ''))
+            || '' !== trim((string) ($monitor['forbidden_keyword'] ?? ''));
     }
 
     private function is_failed_attempt($response): bool {
@@ -296,7 +306,7 @@ class SUM_Monitor_Checker {
 
     private function parse_tcp_target(string $target): ?array {
         $target = trim($target);
-        if (str_starts_with($target, 'tcp://')) {
+        if (0 === strpos($target, 'tcp://')) {
             $target = substr($target, 6);
         }
         if (preg_match('/^([^:\/]+):(\d{1,5})$/', $target, $matches)) {

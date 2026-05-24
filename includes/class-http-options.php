@@ -74,7 +74,7 @@ class SUM_HTTP_Options {
         }
         $rules = self::sanitize_status_codes($rules);
         foreach (explode(',', $rules) as $rule) {
-            if (str_contains($rule, '-')) {
+            if (false !== strpos($rule, '-')) {
                 [$from, $to] = array_map('intval', explode('-', $rule, 2));
                 if ($code >= $from && $code <= $to) {
                     return true;

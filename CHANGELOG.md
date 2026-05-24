@@ -2,6 +2,12 @@
 
 All notable changes to this project should be documented in this file.
 
+## [1.4.46] - 2026-05-24
+
+- Hardened manual Check now, Domain and SSL REST actions so checker exceptions return JSON errors instead of the WordPress critical-error HTML page.
+- Improved keyword tracking by forcing GET for content checks, using browser-like request headers, decoding HTML entities/unicode escapes and matching normalized visible text.
+- Replaced PHP 8-only string helper calls in checker/security paths with compatible string operations.
+
 ## [1.4.45] - 2026-05-21
 
 ### Fixed

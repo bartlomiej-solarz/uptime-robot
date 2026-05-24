@@ -4,7 +4,7 @@ Tags: uptime, monitoring, ssl, domain, alerts, reports
 Requires at least: 6.0
 Tested up to: 6.6
 Requires PHP: 8.0
-Stable tag: 1.4.45
+Stable tag: 1.4.46
 License: GPLv2 or later
 
 A WordPress uptime monitoring plugin with wp-admin dashboard, incidents, keyword checks, groups, monthly reports, SSL checks, domain expiration checks and e-mail alerts.
@@ -68,6 +68,11 @@ Admin screens included:
 Domain expiration data depends on RDAP/WHOIS availability and registry behavior. Some TLDs may not expose expiration dates consistently. When the date cannot be obtained, the plugin stores UNKNOWN and shows the error message in the panel.
 
 == Changelog ==
+
+= 1.4.46 =
+* Hardened manual Check now, Domain and SSL REST actions so checker exceptions return JSON errors instead of the WordPress critical-error HTML page.
+* Improved keyword tracking: content checks force GET, use browser-like headers, decode HTML entities/unicode escapes and match normalized visible text.
+* Replaced PHP 8-only string helper calls in checker/security paths with compatible string operations.
 
 = 1.4.45 =
 * Fixed REST permission callbacks after route registration was extracted, preventing API fatal errors in the admin panel.

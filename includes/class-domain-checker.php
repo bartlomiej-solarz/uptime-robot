@@ -99,7 +99,7 @@ class SUM_Domain_Checker {
         }
         foreach (($body['events'] ?? []) as $event) {
             $action = strtolower((string) ($event['eventAction'] ?? ''));
-            if (str_contains($action, 'expir') && !empty($event['eventDate'])) {
+            if (false !== strpos($action, 'expir') && !empty($event['eventDate'])) {
                 return (string) $event['eventDate'];
             }
         }

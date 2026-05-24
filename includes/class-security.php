@@ -23,7 +23,7 @@ class SUM_Security {
         if ($host === '' || in_array($host, ['localhost', 'localhost.localdomain'], true)) {
             return 'Localhost addresses are blocked.';
         }
-        if (str_ends_with($host, '.local') || str_ends_with($host, '.internal') || str_ends_with($host, '.localhost')) {
+        if ($this->ends_with($host, '.local') || $this->ends_with($host, '.internal') || $this->ends_with($host, '.localhost')) {
             return 'Internal host blocked.';
         }
         if (filter_var($host, FILTER_VALIDATE_IP)) {
@@ -47,12 +47,19 @@ class SUM_Security {
         return (bool) filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE);
     }
 
+    private function ends_with(string $value, string $suffix): bool {
+        if ('' === $suffix) {
+            return true;
+        }
+        return substr($value, -strlen($suffix)) === $suffix;
+    }
+
     public function extract_host(string $url): ?string {
         $url = trim($url);
-        if (!preg_match('#^[a-z][a-z0-9+.-]*://#i', $url) && !str_starts_with($url, 'tcp://')) {
+        if (!preg_match('#^[a-z][a-z0-9+.-]*://#i', $url) && 0 !== strpos($url, 'tcp://')) {
             $url = 'https://' . $url;
         }
-        if (str_starts_with($url, 'tcp://')) {
+        if (0 === strpos($url, 'tcp://')) {
             $url = 'https://' . substr($url, 6);
         }
         $host = wp_parse_url($url, PHP_URL_HOST);
@@ -61,7 +68,7 @@ class SUM_Security {
 
     public function registrable_domain_guess(string $host): string {
         $host = strtolower(trim($host));
-        if (str_starts_with($host, 'www.')) {
+        if (0 === strpos($host, 'www.')) {
             $host = substr($host, 4);
         }
         if (filter_var($host, FILTER_VALIDATE_IP)) {

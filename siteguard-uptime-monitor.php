@@ -2,7 +2,7 @@
 /**
  * Plugin Name: SiteGuard Uptime Monitor
  * Description: Uptime monitoring for WordPress with React admin panel, incidents, domain/SSL checks, history, e-mail alerts and client reports.
- * Version: 1.4.45
+ * Version: 1.4.46
  * Author: SiteGuard
  * Requires at least: 6.0
  * Requires PHP: 8.0
@@ -13,8 +13,8 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-define('SUM_VERSION', '1.4.45');
-define('SUM_DB_VERSION', '1.4.45');
+define('SUM_VERSION', '1.4.46');
+define('SUM_DB_VERSION', '1.4.46');
 define('SUM_PLUGIN_FILE', __FILE__);
 define('SUM_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('SUM_PLUGIN_URL', plugin_dir_url(__FILE__));

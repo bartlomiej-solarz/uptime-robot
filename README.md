@@ -193,4 +193,4 @@ The repository includes small utility tests for HTTP status policies, CSV export
 
 ## Current release
 
-Version 1.4.45 fixes REST permission callbacks after route registration extraction, keeps the cleaned admin CSS, and adds regression checks for route callbacks.
+Version 1.4.46 hardens manual Check now actions against critical-error HTML responses and improves keyword tracking by checking the real GET body with normalized HTML/text matching.

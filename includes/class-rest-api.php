@@ -431,7 +431,14 @@ class SUM_REST_API {
     public function check_now(WP_REST_Request $request): WP_REST_Response {
         $id = absint($request['id']);
         if (!$this->database->get_monitor($id)) { return $this->error('not_found', 'Monitor not found.', 404); }
-        return rest_ensure_response($this->checker->check_monitor($id));
+        try {
+            return rest_ensure_response($this->checker->check_monitor($id));
+        } catch (Throwable $e) {
+            if (function_exists('error_log')) {
+                error_log('SiteGuard check-now failed for monitor ' . $id . ': ' . $e->getMessage());
+            }
+            return $this->error('check_failed', 'Manual check failed: ' . $e->getMessage(), 500);
+        }
     }
 
     public function reset_uptime(WP_REST_Request $request): WP_REST_Response {
@@ -449,13 +456,27 @@ class SUM_REST_API {
     public function check_domain(WP_REST_Request $request): WP_REST_Response {
         $id = absint($request['id']);
         if (!$this->database->get_monitor($id)) { return $this->error('not_found', 'Monitor not found.', 404); }
-        return rest_ensure_response($this->domain_checker->check_monitor($id, true));
+        try {
+            return rest_ensure_response($this->domain_checker->check_monitor($id, true));
+        } catch (Throwable $e) {
+            if (function_exists('error_log')) {
+                error_log('SiteGuard domain check failed for monitor ' . $id . ': ' . $e->getMessage());
+            }
+            return $this->error('domain_check_failed', 'Domain check failed: ' . $e->getMessage(), 500);
+        }
     }
 
     public function check_ssl(WP_REST_Request $request): WP_REST_Response {
         $id = absint($request['id']);
         if (!$this->database->get_monitor($id)) { return $this->error('not_found', 'Monitor not found.', 404); }
-        return rest_ensure_response($this->ssl_checker->check_monitor($id, true));
+        try {
+            return rest_ensure_response($this->ssl_checker->check_monitor($id, true));
+        } catch (Throwable $e) {
+            if (function_exists('error_log')) {
+                error_log('SiteGuard SSL check failed for monitor ' . $id . ': ' . $e->getMessage());
+            }
+            return $this->error('ssl_check_failed', 'SSL check failed: ' . $e->getMessage(), 500);
+        }
     }
 
     public function pause(WP_REST_Request $request): WP_REST_Response { return $this->pause_monitor($request); }
