@@ -25,12 +25,11 @@ class SUM_Settings_Repository {
 
     public function set(string $key, string $value): bool {
         global $wpdb;
-        $table = $this->database->table('settings');
-        $existing = $wpdb->get_var($wpdb->prepare("SELECT id FROM {$table} WHERE setting_key = %s", $key));
-        if ($existing) {
-            return false !== $wpdb->update($table, ['setting_value' => $value], ['setting_key' => $key], ['%s'], ['%s']);
-        }
-        return false !== $wpdb->insert($table, ['setting_key' => $key, 'setting_value' => $value, 'autoload' => 1], ['%s', '%s', '%d']);
+        return false !== $wpdb->replace(
+            $this->database->table('settings'),
+            ['setting_key' => $key, 'setting_value' => $value, 'autoload' => 1],
+            ['%s', '%s', '%d']
+        );
     }
 
     public function all(): array {
@@ -79,14 +78,6 @@ class SUM_Settings_Repository {
             'retention_days' => '90',
             'alerts_retention_days' => '180',
             'cron_token' => wp_generate_password(32, false, false),
-            'report_schedule_enabled' => '0',
-            'report_schedule_emails' => (string) get_option('admin_email'),
-            'report_schedule_day' => '1',
-            'report_schedule_time' => '09:00',
-            'report_schedule_monitor_ids' => '',
-            'report_schedule_last_period' => '',
-            'report_schedule_last_sent_at' => '',
-            'report_send_log_json' => '[]',
             'failure_threshold' => '2',
         ];
     }

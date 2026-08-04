@@ -574,3 +574,7 @@ body.wp-admin .sum-wrap, body.wp-admin .sum-wrap .sg-shell, body.wp-admin .sum-w
   .sum-wrap .sg-report-summary {grid-template-columns:1fr;}
   .sum-wrap .sg-reports-layout .sg-card:first-child .sg-form-grid {grid-template-columns:1fr;}
 }
+
+.sg-modal-open {overflow:hidden;}
+.sg-modal:focus {outline:none;}
+.sg-btn:focus-visible,.sg-modal button:focus-visible,.sg-modal input:focus-visible,.sg-modal select:focus-visible,.sg-modal textarea:focus-visible,.sg-sidebar a:focus-visible {outline:3px solid currentColor;outline-offset:3px;}

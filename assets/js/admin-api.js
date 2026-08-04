@@ -14,11 +14,24 @@
 
     return function api(path, options = {}) {
       const timeout = Number(options.timeout || 45000);
-      const request = apiFetch({
+      const requestOptions = {
         path: `/uptime-monitor/v1${path}`,
         method: options.method || 'GET',
         data: options.body || undefined,
-      });
+      };
+
+      // Add the nonce explicitly as well as through apiFetch middleware. This
+      // keeps write requests working on installations where another plugin
+      // replaces/reset apiFetch middleware after SiteGuard has loaded.
+      if (cfg.nonce) {
+        requestOptions.headers = Object.assign({}, options.headers || {}, {
+          'X-WP-Nonce': cfg.nonce,
+        });
+      } else if (options.headers) {
+        requestOptions.headers = options.headers;
+      }
+
+      const request = apiFetch(requestOptions);
 
       return new Promise((resolve, reject) => {
         let done = false;
@@ -37,7 +50,13 @@
           if (done) return;
           done = true;
           window.clearTimeout(timer);
-          reject(err);
+          const message = err && err.message
+            ? err.message
+            : (err && err.data && err.data.message ? err.data.message : 'API request failed.');
+          const normalized = err instanceof Error ? err : new Error(message);
+          if (err && err.code) normalized.code = err.code;
+          if (err && err.data) normalized.data = err.data;
+          reject(normalized);
         });
       });
     };

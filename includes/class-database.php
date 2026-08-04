@@ -5,6 +5,26 @@ if (!defined('ABSPATH')) {
 
 class SUM_Database {
     private const DASHBOARD_CACHE_KEY = 'sum_dashboard_cache';
+    private string $last_error = '';
+
+    public function get_last_error(): string {
+        return $this->last_error;
+    }
+
+    public function begin_transaction(): void {
+        global $wpdb;
+        $wpdb->query('START TRANSACTION');
+    }
+
+    public function commit_transaction(): void {
+        global $wpdb;
+        $wpdb->query('COMMIT');
+    }
+
+    public function rollback_transaction(): void {
+        global $wpdb;
+        $wpdb->query('ROLLBACK');
+    }
 
     public function table(string $name): string {
         global $wpdb;
@@ -17,7 +37,6 @@ class SUM_Database {
             'reports' => $wpdb->prefix . 'uptime_reports',
             'report_send_logs' => $wpdb->prefix . 'uptime_report_send_logs',
             'groups' => $wpdb->prefix . 'uptime_groups',
-            'group_monitors' => $wpdb->prefix . 'uptime_group_monitors',
             'incident_updates' => $wpdb->prefix . 'uptime_incident_updates',
             'audit_log' => $wpdb->prefix . 'uptime_audit_log',
         ];
@@ -46,111 +65,74 @@ class SUM_Database {
 
     public function get_monitors(array $args = []): array {
         global $wpdb;
-        $table = $this->table('monitors');
-        $where = ['1=1'];
-        $params = [];
-        $status_arg = strtoupper(sanitize_text_field((string) ($args['status'] ?? '')));
-        if ($status_arg && in_array($status_arg, ['UP', 'DOWN', 'SLOW', 'PAUSED', 'CHECKING', 'CONTENT_ERROR'], true)) {
-            $where[] = 'status = %s';
-            $params[] = $status_arg;
-        } elseif ('DOMAIN_EXPIRING' === $status_arg) {
-            $where[] = "domain_status IN ('WARNING','HIGH_WARNING','CRITICAL')";
-        } elseif ('DOMAIN_EXPIRED' === $status_arg) {
-            $where[] = "domain_status = 'EXPIRED'";
-        } elseif ('SSL_EXPIRING' === $status_arg) {
-            $where[] = "ssl_status IN ('WARNING','HIGH_WARNING','CRITICAL')";
-        } elseif ('SSL_EXPIRED' === $status_arg) {
-            $where[] = "ssl_status = 'EXPIRED'";
-        }
-        if (!empty($args['search'])) {
-            $like = '%' . $wpdb->esc_like(sanitize_text_field((string) $args['search'])) . '%';
-            $where[] = '(name LIKE %s OR url LIKE %s OR tags LIKE %s)';
-            $params[] = $like;
-            $params[] = $like;
-            $params[] = $like;
-        }
-        if (!empty($args['group_id'])) {
-            $where[] = 'group_id = %d';
-            $params[] = absint($args['group_id']);
-        }
-        if (!empty($args['visible_to_user_id'])) {
-            $where[] = 'FIND_IN_SET(%d, assigned_user_ids) > 0';
-            $params[] = absint($args['visible_to_user_id']);
-        }
-
-        $allowed_order = ['name', 'status', 'last_checked_at', 'created_at', 'last_response_time', 'domain_expires_at', 'ssl_expires_at'];
-        $order_by = in_array($args['order_by'] ?? '', $allowed_order, true) ? $args['order_by'] : 'created_at';
+        [$where, $params] = $this->monitor_filters($args, 'm.');
+        $order_by = $this->monitor_order_column((string) ($args['order_by'] ?? ''));
         $order = strtoupper((string) ($args['order'] ?? 'DESC')) === 'ASC' ? 'ASC' : 'DESC';
         $limit = max(1, min(500, absint($args['limit'] ?? $args['per_page'] ?? 500)));
         $page = max(1, absint($args['page'] ?? 1));
         $offset = isset($args['offset']) ? max(0, absint($args['offset'])) : (($page - 1) * $limit);
-        $sql = "SELECT * FROM {$table} WHERE " . implode(' AND ', $where) . " ORDER BY {$order_by} {$order} LIMIT %d OFFSET %d";
         $params[] = $limit;
         $params[] = $offset;
-        $sql = $wpdb->prepare($sql, $params);
-        $rows = $wpdb->get_results($sql, ARRAY_A) ?: [];
-        $stats = $this->monitor_stats_for_rows($rows);
-        foreach ($rows as &$row) {
-            $row = $this->format_monitor($row, $stats);
-        }
-        unset($row);
 
-        if ($status_arg && !in_array($status_arg, ['UP', 'DOWN', 'SLOW', 'PAUSED', 'CHECKING', 'CONTENT_ERROR'], true)) {
-            $rows = array_values(array_filter($rows, function ($row) use ($status_arg) {
-                if ('DOMAIN_EXPIRING' === $status_arg) {
-                    return in_array($row['domain_status'], ['WARNING', 'HIGH_WARNING', 'CRITICAL'], true);
-                }
-                if ('DOMAIN_EXPIRED' === $status_arg) {
-                    return 'EXPIRED' === $row['domain_status'];
-                }
-                if ('SSL_EXPIRING' === $status_arg) {
-                    return in_array($row['ssl_status'], ['WARNING', 'HIGH_WARNING', 'CRITICAL'], true);
-                }
-                if ('SSL_EXPIRED' === $status_arg) {
-                    return 'EXPIRED' === $row['ssl_status'];
-                }
-                return true;
-            }));
-        }
-        return $rows;
+        $monitors = $this->table('monitors');
+        $groups = $this->table('groups');
+        $sql = "SELECT m.*, g.name AS group_name, g.color AS group_color, g.client_name AS group_client_name
+                FROM {$monitors} m
+                LEFT JOIN {$groups} g ON g.id = m.group_id
+                WHERE {$where}
+                ORDER BY m.{$order_by} {$order}
+                LIMIT %d OFFSET %d";
+        $rows = $wpdb->get_results($wpdb->prepare($sql, $params), ARRAY_A) ?: [];
+        $stats = $this->monitor_stats_for_rows($rows);
+
+        return array_map(fn(array $row): array => $this->format_monitor($row, $stats), $rows);
     }
 
     public function count_monitors(array $args = []): int {
         global $wpdb;
-        $table = $this->table('monitors');
+        [$where, $params] = $this->monitor_filters($args);
+        $sql = "SELECT COUNT(*) FROM {$this->table('monitors')} WHERE {$where}";
+        return (int) (empty($params) ? $wpdb->get_var($sql) : $wpdb->get_var($wpdb->prepare($sql, $params)));
+    }
+
+    /** @return array{0:string,1:array<int,mixed>} */
+    private function monitor_filters(array $args, string $prefix = ''): array {
+        global $wpdb;
         $where = ['1=1'];
         $params = [];
-        $status_arg = strtoupper(sanitize_text_field((string) ($args['status'] ?? '')));
-        if ($status_arg && in_array($status_arg, ['UP', 'DOWN', 'SLOW', 'PAUSED', 'CHECKING', 'CONTENT_ERROR'], true)) {
-            $where[] = 'status = %s';
-            $params[] = $status_arg;
-        } elseif ('DOMAIN_EXPIRING' === $status_arg) {
-            $where[] = "domain_status IN ('WARNING','HIGH_WARNING','CRITICAL')";
-        } elseif ('DOMAIN_EXPIRED' === $status_arg) {
-            $where[] = "domain_status = 'EXPIRED'";
-        } elseif ('SSL_EXPIRING' === $status_arg) {
-            $where[] = "ssl_status IN ('WARNING','HIGH_WARNING','CRITICAL')";
-        } elseif ('SSL_EXPIRED' === $status_arg) {
-            $where[] = "ssl_status = 'EXPIRED'";
+        $status = strtoupper(sanitize_text_field((string) ($args['status'] ?? '')));
+        $status_conditions = [
+            'DOMAIN_EXPIRING' => "{$prefix}domain_status IN ('WARNING','HIGH_WARNING','CRITICAL')",
+            'DOMAIN_EXPIRED' => "{$prefix}domain_status = 'EXPIRED'",
+            'SSL_EXPIRING' => "{$prefix}ssl_status IN ('WARNING','HIGH_WARNING','CRITICAL')",
+            'SSL_EXPIRED' => "{$prefix}ssl_status = 'EXPIRED'",
+        ];
+        if (in_array($status, ['UP', 'DOWN', 'SLOW', 'PAUSED', 'CHECKING', 'CONTENT_ERROR'], true)) {
+            $where[] = "{$prefix}status = %s";
+            $params[] = $status;
+        } elseif (isset($status_conditions[$status])) {
+            $where[] = $status_conditions[$status];
         }
+
         if (!empty($args['search'])) {
             $like = '%' . $wpdb->esc_like(sanitize_text_field((string) $args['search'])) . '%';
-            $where[] = '(name LIKE %s OR url LIKE %s OR tags LIKE %s)';
-            $params[] = $like;
-            $params[] = $like;
-            $params[] = $like;
+            $where[] = "({$prefix}name LIKE %s OR {$prefix}url LIKE %s OR {$prefix}tags LIKE %s)";
+            array_push($params, $like, $like, $like);
         }
         if (!empty($args['group_id'])) {
-            $where[] = 'group_id = %d';
+            $where[] = "{$prefix}group_id = %d";
             $params[] = absint($args['group_id']);
         }
         if (!empty($args['visible_to_user_id'])) {
-            $where[] = 'FIND_IN_SET(%d, assigned_user_ids) > 0';
+            $where[] = "FIND_IN_SET(%d, {$prefix}assigned_user_ids) > 0";
             $params[] = absint($args['visible_to_user_id']);
         }
+        return [implode(' AND ', $where), $params];
+    }
 
-        $sql = "SELECT COUNT(*) FROM {$table} WHERE " . implode(' AND ', $where);
-        return (int) (empty($params) ? $wpdb->get_var($sql) : $wpdb->get_var($wpdb->prepare($sql, $params)));
+    private function monitor_order_column(string $requested): string {
+        $allowed = ['name', 'status', 'last_checked_at', 'created_at', 'last_response_time', 'domain_expires_at', 'ssl_expires_at'];
+        return in_array($requested, $allowed, true) ? $requested : 'created_at';
     }
 
     public function user_can_access_monitor(int $monitor_id, int $user_id): bool {
@@ -168,8 +150,15 @@ class SUM_Database {
 
     public function get_monitor(int $id): ?array {
         global $wpdb;
-        $table = $this->table('monitors');
-        $row = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$table} WHERE id = %d", $id), ARRAY_A);
+        $monitors = $this->table('monitors');
+        $groups = $this->table('groups');
+        $row = $wpdb->get_row($wpdb->prepare(
+            "SELECT m.*, g.name AS group_name, g.color AS group_color, g.client_name AS group_client_name
+             FROM {$monitors} m
+             LEFT JOIN {$groups} g ON g.id = m.group_id
+             WHERE m.id = %d",
+            $id
+        ), ARRAY_A);
         return $row ? $this->format_monitor($row) : null;
     }
 
@@ -177,24 +166,22 @@ class SUM_Database {
         global $wpdb;
         $table = $this->table('monitors');
         $now = current_time('mysql');
-        $url = sanitize_text_field((string) ($data['url'] ?? ''));
-        if (in_array(sanitize_key((string) ($data['type'] ?? 'http')), ['http', 'ping'], true)) {
-            $url = esc_url_raw($url);
-        }
+        $type = sanitize_key((string) ($data['type'] ?? 'http'));
+        $url = SUM_Monitor_Target::normalize((string) ($data['url'] ?? ''), $type);
         $required_keyword = sanitize_textarea_field((string) ($data['required_keyword'] ?? ''));
         $forbidden_keyword = sanitize_textarea_field((string) ($data['forbidden_keyword'] ?? ''));
-        if ('http' !== sanitize_key((string) ($data['type'] ?? 'http'))) {
+        if ('http' !== $type) {
             $required_keyword = '';
             $forbidden_keyword = '';
         }
         $content_check_enabled = ('' !== trim($required_keyword) || '' !== trim($forbidden_keyword)) ? 1 : 0;
 
         $group_id = absint($data['group_id'] ?? 0);
-        $wpdb->insert($table, [
+        $inserted = $wpdb->insert($table, [
             'name' => sanitize_text_field($data['name'] ?? ''),
             'url' => $url,
-            'type' => sanitize_key($data['type'] ?? 'http'),
-            'interval_minutes' => absint($data['interval_minutes'] ?? 5),
+            'type' => $type,
+            'interval_minutes' => max(5, absint($data['interval_minutes'] ?? 5)),
             'timeout_seconds' => absint($data['timeout_seconds'] ?? 10),
             'accepted_status_codes' => SUM_HTTP_Options::sanitize_status_codes($data['accepted_status_codes'] ?? $this->get_setting('default_accepted_status_codes', SUM_HTTP_Options::DEFAULT_STATUS_CODES)),
             'http_method' => SUM_HTTP_Options::sanitize_method($data['http_method'] ?? $this->get_setting('default_http_method', 'GET')),
@@ -211,14 +198,25 @@ class SUM_Database {
             'required_keyword' => $required_keyword,
             'forbidden_keyword' => $forbidden_keyword,
             'content_case_sensitive' => !empty($data['content_case_sensitive']) ? 1 : 0,
-            'content_error_mode' => sanitize_key($data['content_error_mode'] ?? 'CONTENT_ERROR'),
+            'content_error_mode' => sanitize_key($data['content_error_mode'] ?? 'content_error'),
             'client_name' => sanitize_text_field($data['client_name'] ?? ''),
             'group_id' => $group_id,
             'assigned_user_ids' => $this->sanitize_id_list($data['assigned_user_ids'] ?? ''),
             'created_at' => $now,
             'updated_at' => $now,
         ], ['%s','%s','%s','%d','%d','%s','%s','%d','%d','%d','%d','%s','%d','%s','%s','%s','%d','%s','%s','%d','%s','%s','%d','%s','%s','%s']);
+        if (false === $inserted) {
+            $this->last_error = trim((string) $wpdb->last_error) ?: 'Unknown database insert error.';
+            return 0;
+        }
+
         $id = (int) $wpdb->insert_id;
+        if ($id <= 0) {
+            $this->last_error = trim((string) $wpdb->last_error) ?: 'The insert completed without a new monitor ID.';
+            return 0;
+        }
+
+        $this->last_error = '';
         $this->clear_runtime_cache();
         return $id;
     }
@@ -226,13 +224,11 @@ class SUM_Database {
     public function update_monitor(int $id, array $data): bool {
         global $wpdb;
         $table = $this->table('monitors');
-        $url = sanitize_text_field((string) ($data['url'] ?? ''));
-        if (in_array(sanitize_key((string) ($data['type'] ?? 'http')), ['http', 'ping'], true)) {
-            $url = esc_url_raw($url);
-        }
+        $type = sanitize_key((string) ($data['type'] ?? 'http'));
+        $url = SUM_Monitor_Target::normalize((string) ($data['url'] ?? ''), $type);
         $required_keyword = sanitize_textarea_field((string) ($data['required_keyword'] ?? ''));
         $forbidden_keyword = sanitize_textarea_field((string) ($data['forbidden_keyword'] ?? ''));
-        if ('http' !== sanitize_key((string) ($data['type'] ?? 'http'))) {
+        if ('http' !== $type) {
             $required_keyword = '';
             $forbidden_keyword = '';
         }
@@ -242,8 +238,8 @@ class SUM_Database {
         $fields = [
             'name' => sanitize_text_field($data['name'] ?? ''),
             'url' => $url,
-            'type' => sanitize_key($data['type'] ?? 'http'),
-            'interval_minutes' => absint($data['interval_minutes'] ?? 5),
+            'type' => $type,
+            'interval_minutes' => max(5, absint($data['interval_minutes'] ?? 5)),
             'timeout_seconds' => absint($data['timeout_seconds'] ?? 10),
             'accepted_status_codes' => SUM_HTTP_Options::sanitize_status_codes($data['accepted_status_codes'] ?? $this->get_setting('default_accepted_status_codes', SUM_HTTP_Options::DEFAULT_STATUS_CODES)),
             'http_method' => SUM_HTTP_Options::sanitize_method($data['http_method'] ?? $this->get_setting('default_http_method', 'GET')),
@@ -259,13 +255,20 @@ class SUM_Database {
             'required_keyword' => $required_keyword,
             'forbidden_keyword' => $forbidden_keyword,
             'content_case_sensitive' => !empty($data['content_case_sensitive']) ? 1 : 0,
-            'content_error_mode' => sanitize_key($data['content_error_mode'] ?? 'CONTENT_ERROR'),
+            'content_error_mode' => sanitize_key($data['content_error_mode'] ?? 'content_error'),
             'client_name' => sanitize_text_field($data['client_name'] ?? ''),
             'group_id' => $group_id,
             'assigned_user_ids' => $this->sanitize_id_list($data['assigned_user_ids'] ?? ''),
             'updated_at' => current_time('mysql'),
         ];
-        $updated = false !== $wpdb->update($table, $fields, ['id' => $id], ['%s','%s','%s','%d','%d','%s','%s','%d','%d','%d','%d','%d','%s','%s','%s','%d','%s','%s','%d','%s','%s','%d','%s','%s'], ['%d']);
+        $result = $wpdb->update($table, $fields, ['id' => $id], ['%s','%s','%s','%d','%d','%s','%s','%d','%d','%d','%d','%d','%s','%s','%s','%d','%s','%s','%d','%s','%s','%d','%s','%s'], ['%d']);
+        $updated = false !== $result;
+        if (!$updated) {
+            $this->last_error = trim((string) $wpdb->last_error) ?: 'Unknown database update error.';
+            return false;
+        }
+
+        $this->last_error = '';
         if ($updated) { $this->clear_runtime_cache(); }
         return $updated;
     }
@@ -273,15 +276,20 @@ class SUM_Database {
     public function update_monitor_status(int $id, array $data): bool {
         global $wpdb;
         $table = $this->table('monitors');
-        $updated = false !== $wpdb->update($table, [
-            'status' => $this->normalize_status((string) ($data['status'] ?? 'CHECKING')),
+        $result = $wpdb->update($table, [
+            'status' => SUM_Monitor_Normalizer::normalize_status((string) ($data['status'] ?? 'CHECKING')),
             'last_status_code' => isset($data['status_code']) ? absint($data['status_code']) : null,
             'last_response_time' => isset($data['response_time']) ? (float) $data['response_time'] : null,
             'last_checked_at' => current_time('mysql'),
             'updated_at' => current_time('mysql'),
         ], ['id' => $id], ['%s','%d','%f','%s','%s'], ['%d']);
-        if ($updated) { $this->clear_runtime_cache(); }
-        return $updated;
+        if (false === $result) {
+            $this->last_error = trim((string) $wpdb->last_error) ?: 'Unknown monitor status update error.';
+            return false;
+        }
+        $this->last_error = '';
+        $this->clear_runtime_cache();
+        return true;
     }
 
     public function update_domain_info(int $id, array $data): bool {
@@ -291,7 +299,7 @@ class SUM_Database {
             'domain_name' => sanitize_text_field((string) ($data['domain_name'] ?? '')),
             'domain_expires_at' => !empty($data['expires_at']) ? sanitize_text_field((string) $data['expires_at']) : null,
             'domain_days_left' => isset($data['days_left']) ? (int) $data['days_left'] : null,
-            'domain_status' => $this->normalize_expiry_status((string) ($data['status'] ?? 'UNKNOWN')),
+            'domain_status' => SUM_Monitor_Normalizer::normalize_expiry_status((string) ($data['status'] ?? 'UNKNOWN')),
             'domain_last_checked_at' => current_time('mysql'),
             'domain_error_message' => sanitize_textarea_field((string) ($data['error_message'] ?? '')),
             'updated_at' => current_time('mysql'),
@@ -306,7 +314,7 @@ class SUM_Database {
         $updated = false !== $wpdb->update($table, [
             'ssl_expires_at' => !empty($data['expires_at']) ? sanitize_text_field((string) $data['expires_at']) : null,
             'ssl_days_left' => isset($data['days_left']) ? (int) $data['days_left'] : null,
-            'ssl_status' => $this->normalize_expiry_status((string) ($data['status'] ?? 'UNKNOWN')),
+            'ssl_status' => SUM_Monitor_Normalizer::normalize_expiry_status((string) ($data['status'] ?? 'UNKNOWN')),
             'ssl_issuer' => sanitize_textarea_field((string) ($data['issuer'] ?? '')),
             'ssl_subject' => sanitize_textarea_field((string) ($data['subject'] ?? '')),
             'ssl_last_checked_at' => current_time('mysql'),
@@ -319,14 +327,19 @@ class SUM_Database {
 
     public function update_content_info(int $id, array $data): bool {
         global $wpdb;
-        $updated = false !== $wpdb->update($this->table('monitors'), [
+        $result = $wpdb->update($this->table('monitors'), [
             'content_last_status' => sanitize_text_field((string) ($data['status'] ?? 'UNKNOWN')),
             'content_last_checked_at' => current_time('mysql'),
             'content_error_message' => sanitize_textarea_field((string) ($data['message'] ?? '')),
             'updated_at' => current_time('mysql'),
         ], ['id' => $id], ['%s','%s','%s','%s'], ['%d']);
-        if ($updated) { $this->clear_runtime_cache(); }
-        return $updated;
+        if (false === $result) {
+            $this->last_error = trim((string) $wpdb->last_error) ?: 'Unknown content-check update error.';
+            return false;
+        }
+        $this->last_error = '';
+        $this->clear_runtime_cache();
+        return true;
     }
 
     public function reset_monitor_uptime(int $id): bool {
@@ -435,9 +448,10 @@ class SUM_Database {
         return $count;
     }
 
-    public function get_due_monitors(): array {
+    public function get_due_monitors(int $limit = 10): array {
         global $wpdb;
         $table = $this->table('monitors');
+        $limit = max(1, min(50, $limit));
         $sql = "SELECT * FROM {$table}
             WHERE status != 'PAUSED'
             AND (
@@ -445,33 +459,35 @@ class SUM_Database {
                 OR TIMESTAMPDIFF(MINUTE, last_checked_at, %s) >= interval_minutes
             )
             ORDER BY COALESCE(last_checked_at, '1970-01-01') ASC
-            LIMIT 25";
-        $rows = $wpdb->get_results($wpdb->prepare($sql, current_time('mysql')), ARRAY_A) ?: [];
+            LIMIT %d";
+        $rows = $wpdb->get_results($wpdb->prepare($sql, current_time('mysql'), $limit), ARRAY_A) ?: [];
         foreach ($rows as &$row) {
             $row = $this->format_monitor($row);
         }
         return $rows;
     }
 
-    public function get_due_domain_monitors(): array {
-        return $this->get_due_meta_monitors('domain_last_checked_at', 'domain');
+    public function get_due_domain_monitors(int $limit = 3): array {
+        return $this->get_due_meta_monitors('domain_last_checked_at', 'domain', $limit);
     }
 
-    public function get_due_ssl_monitors(): array {
-        return $this->get_due_meta_monitors('ssl_last_checked_at', 'ssl');
+    public function get_due_ssl_monitors(int $limit = 3): array {
+        return $this->get_due_meta_monitors('ssl_last_checked_at', 'ssl', $limit);
     }
-    private function get_due_meta_monitors(string $column, string $kind): array {
+
+    private function get_due_meta_monitors(string $column, string $kind, int $limit): array {
         global $wpdb;
         $table = $this->table('monitors');
+        $limit = max(1, min(20, $limit));
         $sql = "SELECT * FROM {$table}
             WHERE status != 'PAUSED'
             AND type = 'http'
             AND ({$column} IS NULL OR TIMESTAMPDIFF(HOUR, {$column}, %s) >= %d)
             ORDER BY COALESCE({$column}, '1970-01-01') ASC
-            LIMIT 10";
+            LIMIT %d";
         $frequency = 'ssl' === $kind ? absint($this->get_setting('ssl_check_frequency_hours', '24')) : absint($this->get_setting('domain_check_frequency_hours', '24'));
         $frequency = max(6, min(168, $frequency));
-        $rows = $wpdb->get_results($wpdb->prepare($sql, current_time('mysql'), $frequency), ARRAY_A) ?: [];
+        $rows = $wpdb->get_results($wpdb->prepare($sql, current_time('mysql'), $frequency, $limit), ARRAY_A) ?: [];
         $formatted = [];
         foreach ($rows as $row) {
             $row = $this->format_monitor($row);
@@ -486,14 +502,19 @@ class SUM_Database {
     public function insert_check(int $monitor_id, array $result): int {
         global $wpdb;
         $table = $this->table('checks');
-        $wpdb->insert($table, [
+        $inserted = $wpdb->insert($table, [
             'monitor_id' => $monitor_id,
-            'status' => $this->normalize_status((string) ($result['status'] ?? 'DOWN')),
+            'status' => SUM_Monitor_Normalizer::normalize_status((string) ($result['status'] ?? 'DOWN')),
             'status_code' => isset($result['status_code']) ? absint($result['status_code']) : null,
             'response_time' => isset($result['response_time']) ? (float) $result['response_time'] : null,
             'error_message' => sanitize_textarea_field($result['error_message'] ?? ''),
             'checked_at' => current_time('mysql'),
         ], ['%d','%s','%d','%f','%s','%s']);
+        if (false === $inserted || (int) $wpdb->insert_id <= 0) {
+            $this->last_error = trim((string) $wpdb->last_error) ?: 'Unknown check insert error.';
+            return 0;
+        }
+        $this->last_error = '';
         $this->clear_runtime_cache();
         return (int) $wpdb->insert_id;
     }
@@ -762,173 +783,37 @@ class SUM_Database {
     }
 
     public function get_groups(): array {
-        global $wpdb;
-        $groups = $wpdb->get_results("SELECT * FROM {$this->table('groups')} ORDER BY name ASC", ARRAY_A) ?: [];
-        return array_map([$this, 'format_group'], $groups);
+        return (new SUM_Group_Repository($this))->all();
     }
 
     public function get_groups_lite(): array {
-        global $wpdb;
-        $groups = $wpdb->get_results("SELECT id, name, slug, description, color, client_name, created_at, updated_at FROM {$this->table('groups')} ORDER BY name ASC", ARRAY_A) ?: [];
-        return array_map(function ($row) {
-            return [
-                'id' => (int) ($row['id'] ?? 0),
-                'name' => (string) ($row['name'] ?? ''),
-                'slug' => (string) ($row['slug'] ?? ''),
-                'description' => (string) ($row['description'] ?? ''),
-                'color' => (string) ($row['color'] ?? ''),
-                'client_name' => (string) ($row['client_name'] ?? ''),
-                'monitors_count' => count($this->get_group_monitor_ids((int) ($row['id'] ?? 0))),
-                'created_at' => $row['created_at'] ?? null,
-                'updated_at' => $row['updated_at'] ?? null,
-            ];
-        }, $groups);
-    }
-
-    private function get_group_basic(int $id): ?array {
-        global $wpdb;
-        $row = $wpdb->get_row($wpdb->prepare("SELECT id, name, color, client_name FROM {$this->table('groups')} WHERE id = %d", $id), ARRAY_A);
-        if (!$row) {
-            return null;
-        }
-        return [
-            'id' => (int) ($row['id'] ?? 0),
-            'name' => (string) ($row['name'] ?? ''),
-            'color' => (string) ($row['color'] ?? ''),
-            'client_name' => (string) ($row['client_name'] ?? ''),
-        ];
+        return (new SUM_Group_Repository($this))->lite();
     }
 
     public function get_group(int $id): ?array {
-        global $wpdb;
-        $row = $wpdb->get_row($wpdb->prepare("SELECT * FROM {$this->table('groups')} WHERE id = %d", $id), ARRAY_A);
-        return $row ? $this->format_group($row) : null;
+        return (new SUM_Group_Repository($this))->find($id);
     }
 
     public function create_group(array $data): int {
-        global $wpdb;
-        $now = current_time('mysql');
-        $name = sanitize_text_field($data['name'] ?? '');
-        $slug = sanitize_title($data['slug'] ?? $name);
-        $wpdb->insert($this->table('groups'), [
-            'name' => $name,
-            'slug' => $slug,
-            'description' => sanitize_textarea_field($data['description'] ?? ''),
-            'color' => sanitize_hex_color($data['color'] ?? '') ?: '',
-            'client_name' => sanitize_text_field($data['client_name'] ?? ''),
-            'created_at' => $now,
-            'updated_at' => $now,
-        ], ['%s','%s','%s','%s','%s','%s','%s']);
-        $id = (int) $wpdb->insert_id;
-        $this->sync_group_monitors($id, is_array($data['monitors'] ?? null) ? $data['monitors'] : []);
+        $id = (new SUM_Group_Repository($this))->create($data);
+        if ($id > 0) { $this->clear_runtime_cache(); }
         return $id;
     }
 
     public function update_group(int $id, array $data): bool {
-        global $wpdb;
-        $name = sanitize_text_field($data['name'] ?? '');
-        $ok = false !== $wpdb->update($this->table('groups'), [
-            'name' => $name,
-            'slug' => sanitize_title($data['slug'] ?? $name),
-            'description' => sanitize_textarea_field($data['description'] ?? ''),
-            'color' => sanitize_hex_color($data['color'] ?? '') ?: '',
-            'client_name' => sanitize_text_field($data['client_name'] ?? ''),
-            'updated_at' => current_time('mysql'),
-        ], ['id' => $id], ['%s','%s','%s','%s','%s','%s'], ['%d']);
-        if (array_key_exists('monitors', $data) && is_array($data['monitors'])) {
-            $this->sync_group_monitors($id, $data['monitors']);
-        }
-        return $ok;
+        $updated = (new SUM_Group_Repository($this))->update($id, $data);
+        if ($updated) { $this->clear_runtime_cache(); }
+        return $updated;
     }
 
     public function delete_group(int $id): bool {
-        global $wpdb;
-        $wpdb->delete($this->table('group_monitors'), ['group_id' => $id], ['%d']);
-        $wpdb->update($this->table('monitors'), ['group_id' => 0], ['group_id' => $id], ['%d'], ['%d']);
-        return false !== $wpdb->delete($this->table('groups'), ['id' => $id], ['%d']);
-    }
-
-    public function sync_group_monitors(int $group_id, array $monitor_ids): void {
-        global $wpdb;
-        $group_id = absint($group_id);
-        if ($group_id <= 0) { return; }
-        $monitors = $this->table('monitors');
-        $ids = array_values(array_unique(array_filter(array_map('absint', $monitor_ids))));
-        // Single source of truth: uptime_monitors.group_id. A monitor can belong to only one group.
-        $wpdb->update($monitors, ['group_id' => 0], ['group_id' => $group_id], ['%d'], ['%d']);
-        foreach ($ids as $monitor_id) {
-            $wpdb->update($monitors, ['group_id' => $group_id], ['id' => $monitor_id], ['%d'], ['%d']);
-        }
-    }
-
-    public function add_monitor_to_group(int $group_id, int $monitor_id): bool {
-        global $wpdb;
-        $group_id = absint($group_id);
-        $monitor_id = absint($monitor_id);
-        if ($group_id <= 0 || $monitor_id <= 0) { return false; }
-        return false !== $wpdb->update($this->table('monitors'), ['group_id' => $group_id], ['id' => $monitor_id], ['%d'], ['%d']);
-    }
-
-    public function remove_monitor_from_group(int $group_id, int $monitor_id): bool {
-        global $wpdb;
-        $group_id = absint($group_id);
-        $monitor_id = absint($monitor_id);
-        if ($group_id <= 0 || $monitor_id <= 0) { return false; }
-        return false !== $wpdb->update($this->table('monitors'), ['group_id' => 0], ['id' => $monitor_id, 'group_id' => $group_id], ['%d'], ['%d','%d']);
+        $deleted = (new SUM_Group_Repository($this))->delete($id);
+        if ($deleted) { $this->clear_runtime_cache(); }
+        return $deleted;
     }
 
     public function get_group_monitor_ids(int $group_id): array {
-        global $wpdb;
-        $group_id = absint($group_id);
-        if ($group_id <= 0) { return []; }
-        $ids = $wpdb->get_col($wpdb->prepare(
-            "SELECT id FROM {$this->table('monitors')} WHERE group_id = %d ORDER BY name ASC",
-            $group_id
-        )) ?: [];
-        return array_values(array_unique(array_filter(array_map('absint', $ids))));
-    }
-
-    private function format_group(array $row): array {
-        $id = (int) $row['id'];
-        $monitors = [];
-        foreach ($this->get_group_monitor_ids($id) as $monitor_id) {
-            $monitor = $this->get_monitor((int) $monitor_id);
-            if ($monitor) { $monitors[] = $monitor; }
-        }
-        $statuses = ['up'=>0,'down'=>0,'slow'=>0,'paused'=>0,'content_error'=>0];
-        $uptime = [];
-        $response = [];
-        $domains = 0;
-        $ssl = 0;
-        foreach ($monitors as $m) {
-            $st = strtolower((string) ($m['status'] ?? ''));
-            if ($st === 'up') { $statuses['up']++; }
-            if ($st === 'down') { $statuses['down']++; }
-            if ($st === 'slow') { $statuses['slow']++; }
-            if ($st === 'paused') { $statuses['paused']++; }
-            if ($st === 'content_error') { $statuses['content_error']++; }
-            $uptime[] = (float) ($m['uptime_30d'] ?? 0);
-            if (isset($m['last_response_time'])) { $response[] = (float) $m['last_response_time']; }
-            if (in_array($m['domain_status'] ?? '', ['WARNING','HIGH_WARNING','CRITICAL','EXPIRED'], true)) { $domains++; }
-            if (in_array($m['ssl_status'] ?? '', ['WARNING','HIGH_WARNING','CRITICAL','EXPIRED'], true)) { $ssl++; }
-        }
-        return [
-            'id' => $id,
-            'name' => (string) ($row['name'] ?? ''),
-            'slug' => (string) ($row['slug'] ?? ''),
-            'description' => (string) ($row['description'] ?? ''),
-            'color' => (string) ($row['color'] ?? ''),
-            'client_name' => (string) ($row['client_name'] ?? ''),
-            'monitors' => array_map(static fn($m) => (int) $m['id'], $monitors),
-            'monitors_count' => count($monitors),
-            'status_summary' => $statuses,
-            'avg_uptime' => $uptime ? round(array_sum($uptime) / count($uptime), 2) : 0,
-            'avg_response_time' => $response ? round(array_sum($response) / count($response), 2) : 0,
-            'expiring_domains_count' => $domains,
-            'expiring_ssl_count' => $ssl,
-            'created_at' => $row['created_at'] ?? null,
-            'updated_at' => $row['updated_at'] ?? null,
-        ];
+        return (new SUM_Group_Repository($this))->monitor_ids($group_id);
     }
 
     public function count_consecutive_failures(int $monitor_id): int {
@@ -956,14 +841,6 @@ class SUM_Database {
 
     public function get_audit_logs(int $page = 1, int $per_page = 10): array {
         return (new SUM_Audit_Log_Repository($this))->list($page, $per_page);
-    }
-
-    public function normalize_expiry_status(string $status): string {
-        return SUM_Monitor_Normalizer::normalize_expiry_status($status);
-    }
-
-    public function expiry_status_from_days(?int $days_left): string {
-        return $this->expiry_status_from_days_for_kind('default', $days_left);
     }
 
     public function expiry_status_from_days_for_kind(string $kind, ?int $days_left): string {
@@ -1116,23 +993,16 @@ class SUM_Database {
     }
 
     private function get_cached_dashboard(): ?array {
-        if (!function_exists('get_transient')) {
-            return null;
-        }
         $cached = get_transient(self::DASHBOARD_CACHE_KEY);
         return is_array($cached) ? $cached : null;
     }
 
     private function set_cached_dashboard(array $dashboard): void {
-        if (function_exists('set_transient')) {
-            set_transient(self::DASHBOARD_CACHE_KEY, $dashboard, 30);
-        }
+        set_transient(self::DASHBOARD_CACHE_KEY, $dashboard, 30);
     }
 
     private function clear_runtime_cache(): void {
-        if (function_exists('delete_transient')) {
-            delete_transient(self::DASHBOARD_CACHE_KEY);
-        }
+        delete_transient(self::DASHBOARD_CACHE_KEY);
     }
 
     private function sanitize_tags(string $tags): string {
@@ -1161,20 +1031,14 @@ class SUM_Database {
             $row['uptime_30d'] = $this->calculate_uptime($id, 720);
             $row['status_since'] = $this->current_status_since($id, (string) ($row['status'] ?? ''), $row['created_at'] ?? null);
         }
-        $row['group_id'] = isset($row['group_id']) ? (int) $row['group_id'] : 0;
-        $row['group_name'] = $row['group_name'] ?? '';
-        $row['group_color'] = $row['group_color'] ?? '';
-        if ($row['group_id'] && empty($row['group_name'])) {
-            // Use lightweight group lookup here. Calling get_group() formats the group
-            // with its monitors, which can call get_monitor() again and create a
-            // recursive loop that makes /monitors look like it loads forever.
-            $group = $this->get_group_basic((int) $row['group_id']);
-            if ($group) {
-                $row['group_name'] = $group['name'];
-                $row['group_color'] = $group['color'];
-                $row['client_name'] = $row['client_name'] ?: $group['client_name'];
-            }
+
+        $row['group_id'] = absint($row['group_id'] ?? 0);
+        $row['group_name'] = (string) ($row['group_name'] ?? '');
+        $row['group_color'] = (string) ($row['group_color'] ?? '');
+        if (empty($row['client_name']) && !empty($row['group_client_name'])) {
+            $row['client_name'] = (string) $row['group_client_name'];
         }
+        unset($row['group_client_name']);
         return $row;
     }
 

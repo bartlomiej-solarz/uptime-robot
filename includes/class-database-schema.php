@@ -17,7 +17,6 @@ class SUM_Database_Schema {
         $reports = $database->table('reports');
         $report_send_logs = $database->table('report_send_logs');
         $groups = $database->table('groups');
-        $group_monitors = $database->table('group_monitors');
         $incident_updates = $database->table('incident_updates');
         $audit_log = $database->table('audit_log');
 
@@ -71,6 +70,7 @@ class SUM_Database_Schema {
             PRIMARY KEY (id),
             KEY status (status),
             KEY last_checked_at (last_checked_at),
+            KEY monitor_due (status, last_checked_at),
             KEY group_id (group_id),
             KEY domain_expires_at (domain_expires_at),
             KEY ssl_expires_at (ssl_expires_at)
@@ -87,7 +87,8 @@ class SUM_Database_Schema {
             PRIMARY KEY (id),
             KEY monitor_id (monitor_id),
             KEY checked_at (checked_at),
-            KEY monitor_checked (monitor_id, checked_at)
+            KEY monitor_checked (monitor_id, checked_at),
+            KEY monitor_status_checked (monitor_id, status, checked_at)
         ) {$charset_collate};");
 
         dbDelta("CREATE TABLE {$incidents} (
@@ -140,7 +141,8 @@ class SUM_Database_Schema {
             expires_at DATETIME NULL,
             created_at DATETIME NOT NULL,
             PRIMARY KEY (id),
-            UNIQUE KEY token (token)
+            UNIQUE KEY token (token),
+            KEY created_at (created_at)
         ) {$charset_collate};");
 
 
@@ -176,17 +178,6 @@ class SUM_Database_Schema {
             updated_at DATETIME NOT NULL,
             PRIMARY KEY (id),
             UNIQUE KEY slug (slug)
-        ) {$charset_collate};");
-
-        dbDelta("CREATE TABLE {$group_monitors} (
-            id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-            group_id BIGINT UNSIGNED NOT NULL,
-            monitor_id BIGINT UNSIGNED NOT NULL,
-            created_at DATETIME NOT NULL,
-            PRIMARY KEY (id),
-            UNIQUE KEY group_monitor (group_id, monitor_id),
-            KEY group_id (group_id),
-            KEY monitor_id (monitor_id)
         ) {$charset_collate};");
 
         dbDelta("CREATE TABLE {$incident_updates} (

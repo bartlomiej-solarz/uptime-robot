@@ -26,10 +26,6 @@ class SUM_Reports {
         ];
     }
 
-    public function list_send_logs(int $limit = 100): array {
-        return $this->list_send_logs_paginated(1, $limit)['items'] ?? [];
-    }
-
     public function list_send_logs_paginated(int $page = 1, int $per_page = 10): array {
         global $wpdb;
         $page = max(1, absint($page));
@@ -104,7 +100,7 @@ class SUM_Reports {
     }
 
     public function yearly_stats(?array $data = null, ?int $year = null): array {
-        $schedule = is_array($data) && !empty($data) ? $this->normalize_schedule($data, []) : $this->get_schedule();
+        $schedule = is_array($data) && !empty($data) ? $this->normalize_schedule($data, []) : $this->first_schedule();
         $year = $year ?: absint($data['year'] ?? date_i18n('Y'));
         if ($year < 2000 || $year > 2100) {
             $year = (int) date_i18n('Y');
@@ -211,14 +207,6 @@ class SUM_Reports {
         return $decorated;
     }
 
-    public function get_schedule(): array {
-        $schedules = $this->list_schedules();
-        if (!empty($schedules)) {
-            return $schedules[0];
-        }
-        return $this->decorate_schedule($this->legacy_schedule());
-    }
-
     public function get_schedule_job(string $id): ?array {
         $id = sanitize_key($id);
         foreach ($this->list_schedules() as $schedule) {
@@ -227,20 +215,6 @@ class SUM_Reports {
             }
         }
         return null;
-    }
-
-    public function save_schedule(array $data) {
-        $schedules = $this->get_stored_schedules();
-        if (!empty($data['id'])) {
-            return $this->save_schedule_job($data, (string) $data['id']);
-        }
-        $id = !empty($schedules[0]['id']) ? (string) $schedules[0]['id'] : 'default';
-        $data['id'] = $id;
-        $saved = $this->save_schedule_job($data, $id);
-        if (!is_wp_error($saved)) {
-            $this->sync_legacy_schedule_settings($saved);
-        }
-        return $saved;
     }
 
     public function save_schedule_job(array $data, ?string $id = null) {
@@ -303,7 +277,7 @@ class SUM_Reports {
         // Manual send uses the current payload from the form. It intentionally does
         // not reload the saved schedule by ID, so changed e-mails/groups can be
         // tested without an extra “Save report” click.
-        $schedule = is_array($data) && !empty($data) ? $this->normalize_schedule($data, []) : $this->get_schedule();
+        $schedule = is_array($data) && !empty($data) ? $this->normalize_schedule($data, []) : $this->first_schedule();
         $emails = $this->parse_emails((string) $schedule['emails']);
         if (empty($emails)) {
             return new WP_Error('invalid_report_emails', __('Provide at least one valid report recipient email address.', 'siteguard-uptime-monitor'));
@@ -311,10 +285,9 @@ class SUM_Reports {
         return $this->send_monthly_report($schedule, false);
     }
 
-
     public function preview(?array $data = null) {
         [$from, $to, $period] = $this->previous_calendar_month_period(current_time('timestamp'));
-        $schedule = is_array($data) && !empty($data) ? $this->normalize_schedule($data, []) : $this->get_schedule();
+        $schedule = is_array($data) && !empty($data) ? $this->normalize_schedule($data, []) : $this->first_schedule();
         $monitor_ids = $this->resolve_report_monitor_ids($schedule);
         if (empty($monitor_ids)) {
             return new WP_Error('empty_report_scope', __('Select a group/project or specific monitors for the report.', 'siteguard-uptime-monitor'));
@@ -476,7 +449,6 @@ class SUM_Reports {
         return (new SUM_Report_Email_Renderer())->render($title, $from, $to, $rows, $scheduled, $schedule, $scope_label);
     }
 
-
     private function resolve_report_monitor_ids(array $schedule): array {
         $ids = $this->parse_ids($schedule['monitor_ids'] ?? []);
         $group_ids = $this->parse_ids($schedule['group_ids'] ?? []);
@@ -489,62 +461,38 @@ class SUM_Reports {
         return $ids;
     }
 
-
     private function get_stored_schedules(): array {
-        $raw = $this->database->get_setting('report_schedules_json', null);
-        if (null === $raw) {
-            return [$this->legacy_schedule()];
-        }
-        $decoded = json_decode((string) $raw, true);
+        $decoded = json_decode((string) $this->database->get_setting('report_schedules_json', '[]'), true);
         if (!is_array($decoded)) {
-            return [$this->legacy_schedule()];
+            return [];
         }
-        $schedules = [];
-        foreach ($decoded as $item) {
-            if (!is_array($item)) { continue; }
-            $schedules[] = $this->normalize_schedule($item, $item);
-        }
-        return $schedules;
+
+        return array_values(array_map(
+            fn(array $schedule): array => $this->normalize_schedule($schedule, $schedule),
+            array_filter($decoded, 'is_array')
+        ));
     }
 
     private function save_stored_schedules(array $schedules): void {
-        $clean = [];
-        foreach ($schedules as $schedule) {
-            if (!is_array($schedule)) { continue; }
-            $clean[] = $this->normalize_schedule($schedule, $schedule);
-        }
-        $this->database->set_setting('report_schedules_json', (string) wp_json_encode(array_values($clean)));
-        if (!empty($clean[0])) {
-            $this->sync_legacy_schedule_settings($clean[0]);
-        }
+        $clean = array_map(
+            fn(array $schedule): array => $this->normalize_schedule($schedule, $schedule),
+            array_values(array_filter($schedules, 'is_array'))
+        );
+        $this->database->set_setting('report_schedules_json', (string) wp_json_encode($clean));
     }
 
-    private function legacy_schedule(): array {
-        return [
-            'id' => 'default',
-            'title' => __('Default monthly report', 'siteguard-uptime-monitor'),
-            'enabled' => '1' === $this->database->get_setting('report_schedule_enabled', '0'),
-            'emails' => $this->database->get_setting('report_schedule_emails', get_option('admin_email')),
-            'day' => $this->clamp_day($this->database->get_setting('report_schedule_day', '1')),
-            'time' => $this->normalize_time((string) $this->database->get_setting('report_schedule_time', '09:00')),
-            'monitor_ids' => $this->parse_ids($this->database->get_setting('report_schedule_monitor_ids', '')),
-            'group_ids' => $this->parse_ids($this->database->get_setting('report_schedule_group_ids', '')),
-            'last_sent_period' => $this->database->get_setting('report_schedule_last_period', ''),
-            'last_sent_at' => $this->database->get_setting('report_schedule_last_sent_at', ''),
-            'created_at' => '',
-            'updated_at' => '',
-        ];
-    }
+    private function first_schedule(): array {
+        $schedules = $this->list_schedules();
+        if ($schedules) {
+            return $schedules[0];
+        }
 
-    private function sync_legacy_schedule_settings(array $schedule): void {
-        $this->database->set_setting('report_schedule_enabled', !empty($schedule['enabled']) ? '1' : '0');
-        $this->database->set_setting('report_schedule_emails', (string) ($schedule['emails'] ?? ''));
-        $this->database->set_setting('report_schedule_day', (string) ($schedule['day'] ?? 1));
-        $this->database->set_setting('report_schedule_time', (string) ($schedule['time'] ?? '09:00'));
-        $this->database->set_setting('report_schedule_monitor_ids', implode(',', $this->parse_ids($schedule['monitor_ids'] ?? [])));
-        $this->database->set_setting('report_schedule_group_ids', implode(',', $this->parse_ids($schedule['group_ids'] ?? [])));
-        $this->database->set_setting('report_schedule_last_period', (string) ($schedule['last_sent_period'] ?? ''));
-        $this->database->set_setting('report_schedule_last_sent_at', (string) ($schedule['last_sent_at'] ?? ''));
+        return $this->decorate_schedule([
+            'title' => __('Monthly report', 'siteguard-uptime-monitor'),
+            'emails' => (string) get_option('admin_email'),
+            'day' => 1,
+            'time' => '09:00',
+        ]);
     }
 
     private function normalize_schedule(array $data, array $existing = []): array {
@@ -556,18 +504,6 @@ class SUM_Reports {
         }
         $monitor_ids = $this->parse_ids($data['monitor_ids'] ?? ($existing['monitor_ids'] ?? []));
         $group_ids = $this->parse_ids($data['group_ids'] ?? ($existing['group_ids'] ?? []));
-        $inferred_group_ids = empty($group_ids) ? $this->infer_group_ids_from_title($title) : [];
-
-        // Older builds saved an empty report scope as an explicit snapshot of all monitors.
-        // If the report title clearly matches one existing group, repair that stale snapshot
-        // so a report like "Monthly report UW" counts only the current UW group monitors.
-        if (empty($group_ids) && !empty($inferred_group_ids)) {
-            if (empty($monitor_ids) || $this->looks_like_all_monitors_selection($monitor_ids)) {
-                $group_ids = $inferred_group_ids;
-                $monitor_ids = [];
-            }
-        }
-
         return [
             'id' => sanitize_key((string) ($data['id'] ?? ($existing['id'] ?? ''))),
             'title' => $title,
@@ -632,43 +568,6 @@ class SUM_Reports {
             return $this->monitor_count_label($monitors);
         }
         return __('No scope selected', 'siteguard-uptime-monitor');
-    }
-
-    private function infer_group_ids_from_title(string $title): array {
-        $title = trim($title);
-        if ('' === $title) { return []; }
-        $title_lc = strtolower(remove_accents($title));
-        $matches = [];
-        foreach ($this->database->get_groups_lite() as $group) {
-            $id = absint($group['id'] ?? 0);
-            $name = trim((string) ($group['name'] ?? ''));
-            if ($id <= 0 || strlen($name) < 2) { continue; }
-            $name_lc = strtolower(remove_accents($name));
-            $slug_lc = strtolower(sanitize_title($name));
-            $quoted_name = preg_quote($name_lc, '/');
-            $quoted_slug = preg_quote($slug_lc, '/');
-            $matched = (bool) preg_match('/(^|[^a-z0-9])' . $quoted_name . '($|[^a-z0-9])/i', $title_lc);
-            if (!$matched && '' !== $slug_lc) {
-                $matched = (bool) preg_match('/(^|[^a-z0-9])' . $quoted_slug . '($|[^a-z0-9])/i', sanitize_title($title));
-            }
-            if ($matched) { $matches[] = $id; }
-        }
-        return count($matches) === 1 ? $matches : [];
-    }
-
-    private function looks_like_all_monitors_selection(array $monitor_ids): bool {
-        global $wpdb;
-        $selected = array_values(array_unique(array_filter(array_map('absint', $monitor_ids))));
-        if (empty($selected)) { return false; }
-        sort($selected, SORT_NUMERIC);
-
-        $table = $this->database->table('monitors');
-        $all = array_map('absint', (array) $wpdb->get_col("SELECT id FROM {$table} ORDER BY id ASC"));
-        $all = array_values(array_unique(array_filter($all)));
-        if (empty($all) || count($selected) !== count($all)) { return false; }
-        sort($all, SORT_NUMERIC);
-
-        return $selected === $all;
     }
 
     private function count_monitors_in_selected_groups(array $schedule): int {

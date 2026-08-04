@@ -7,16 +7,18 @@ class SUM_SSL_Checker {
     private SUM_Database $database;
     private SUM_Security $security;
     private SUM_Alerts $alerts;
+    private SUM_Lock_Manager $locks;
 
-    public function __construct(SUM_Database $database, SUM_Security $security, SUM_Alerts $alerts) {
+    public function __construct(SUM_Database $database, SUM_Security $security, SUM_Alerts $alerts, SUM_Lock_Manager $locks) {
         $this->database = $database;
         $this->security = $security;
         $this->alerts = $alerts;
+        $this->locks = $locks;
     }
 
-    public function run_due_checks(): array {
+    public function run_due_checks(int $limit = 3): array {
         $results = [];
-        foreach ($this->database->get_due_ssl_monitors() as $monitor) {
+        foreach ($this->database->get_due_ssl_monitors($limit) as $monitor) {
             $results[] = $this->check_monitor((int) $monitor['id'], false);
         }
         return $results;
@@ -31,11 +33,24 @@ class SUM_SSL_Checker {
         if (!$force && !empty($monitor['ssl_last_checked_at']) && strtotime((string) $monitor['ssl_last_checked_at']) > current_time('timestamp') - ($frequency * HOUR_IN_SECONDS)) {
             return ['success' => true, 'skipped' => true, 'monitor_id' => $monitor_id];
         }
-        $result = $this->check_ssl_for_monitor($monitor);
-        $this->database->update_ssl_info($monitor_id, $result);
-        $updated = $this->database->get_monitor($monitor_id) ?: $monitor;
-        $this->alerts->maybe_send_expiry_alert($updated, 'ssl', $result);
-        return ['success' => true, 'monitor_id' => $monitor_id, 'result' => $result];
+
+        $resource = 'ssl_' . $monitor_id;
+        $token = $this->locks->acquire($resource, 90);
+        if (null === $token) {
+            return ['success' => true, 'skipped' => true, 'monitor_id' => $monitor_id, 'message' => 'SSL check already in progress.'];
+        }
+
+        try {
+            $result = $this->check_ssl_for_monitor($monitor);
+            if (!$this->database->update_ssl_info($monitor_id, $result)) {
+                return ['success' => false, 'monitor_id' => $monitor_id, 'error' => 'Could not save the SSL-check result.'];
+            }
+            $updated = $this->database->get_monitor($monitor_id) ?: $monitor;
+            $this->alerts->maybe_send_expiry_alert($updated, 'ssl', $result);
+            return ['success' => true, 'monitor_id' => $monitor_id, 'result' => $result];
+        } finally {
+            $this->locks->release($resource, $token);
+        }
     }
 
     private function check_ssl_for_monitor(array $monitor): array {

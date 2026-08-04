@@ -2,7 +2,7 @@
   if (!window.wp || !window.wp.element || !window.SiteGuardFormatters) return;
 
   const el = window.wp.element.createElement;
-  const { useMemo } = window.wp.element;
+  const { useEffect, useMemo, useRef } = window.wp.element;
   const {
     safeStatus,
     fmt,
@@ -23,9 +23,15 @@
 
   function Toast({ toast, onClose }) {
     if (!toast || !toast.message) return null;
-    return el('div', { className: `sg-toast is-${toast.type || 'success'}` },
+    const isError = toast.type === 'error';
+    return el('div', {
+      className: `sg-toast is-${toast.type || 'success'}`,
+      role: isError ? 'alert' : 'status',
+      'aria-live': isError ? 'assertive' : 'polite',
+      'aria-atomic': 'true'
+    },
       el('span', null, toast.message),
-      el('button', { onClick: onClose, type: 'button', 'aria-label': 'Close' }, '×')
+      el('button', { onClick: onClose, type: 'button', 'aria-label': 'Close notification' }, '×')
     );
   }
 
@@ -104,9 +110,64 @@
   }
 
   function Modal({ title, children, onClose }) {
-    return el('div', { className: 'sg-modal-backdrop', onMouseDown: (e) => { if (e.target === e.currentTarget) onClose && onClose(); } },
-      el('div', { className: 'sg-modal' },
-        el('header', null, el('h2', null, title), el('button', { onClick: onClose, type: 'button' }, '×')),
+    const dialogRef = useRef(null);
+    const titleId = useRef(`sg-modal-title-${Math.random().toString(36).slice(2)}`);
+
+    useEffect(() => {
+      const previousFocus = document.activeElement;
+      const dialog = dialogRef.current;
+      if (!dialog) return undefined;
+
+      document.body.classList.add('sg-modal-open');
+      const focusable = () => Array.from(dialog.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'));
+      const first = focusable()[0] || dialog;
+      first.focus();
+
+      function onKeyDown(event) {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          if (onClose) onClose();
+          return;
+        }
+        if (event.key !== 'Tab') return;
+        const items = focusable();
+        if (!items.length) {
+          event.preventDefault();
+          dialog.focus();
+          return;
+        }
+        const firstItem = items[0];
+        const lastItem = items[items.length - 1];
+        if (event.shiftKey && document.activeElement === firstItem) {
+          event.preventDefault();
+          lastItem.focus();
+        } else if (!event.shiftKey && document.activeElement === lastItem) {
+          event.preventDefault();
+          firstItem.focus();
+        }
+      }
+
+      document.addEventListener('keydown', onKeyDown);
+      return () => {
+        document.removeEventListener('keydown', onKeyDown);
+        document.body.classList.remove('sg-modal-open');
+        if (previousFocus && typeof previousFocus.focus === 'function') previousFocus.focus();
+      };
+    }, [onClose]);
+
+    return el('div', { className: 'sg-modal-backdrop', onMouseDown: (e) => { if (e.target === e.currentTarget && onClose) onClose(); } },
+      el('div', {
+        ref: dialogRef,
+        className: 'sg-modal',
+        role: 'dialog',
+        'aria-modal': 'true',
+        'aria-labelledby': titleId.current,
+        tabIndex: -1
+      },
+        el('header', null,
+          el('h2', { id: titleId.current }, title),
+          el('button', { onClick: onClose, type: 'button', 'aria-label': 'Close dialog' }, '×')
+        ),
         children
       )
     );
@@ -146,16 +207,16 @@
         };
       });
     }, [checks, status, uptime]);
-    return el('div', { className: 'sg-uptime-bars' }, items.map((item, i) => el('span', { key: i, className: `is-${safeStatus(item.status)}`, title: item.label })));
+    return el('div', { className: 'sg-uptime-bars', role: 'img', 'aria-label': `Uptime history with ${items.length} measurements` }, items.map((item, i) => el('span', { key: i, className: `is-${safeStatus(item.status)}`, title: item.label, 'aria-hidden': 'true' })));
   }
 
   function ResponseChart({ checks }) {
     const list = (checks || []).slice(-70).reverse();
     if (!list.length) return el(EmptyState, { title: 'No measurements', text: 'The chart will appear after check history is recorded.' });
     const max = Math.max(1, ...list.map((c) => num(c.response_time)));
-    return el('div', { className: 'sg-response-chart' }, list.map((c, i) => {
+    return el('div', { className: 'sg-response-chart', role: 'img', 'aria-label': `Response time chart with ${list.length} measurements` }, list.map((c, i) => {
       const h = Math.max(6, Math.min(100, (num(c.response_time) / max) * 100));
-      return el('span', { key: i, className: `is-${safeStatus(c.status)}`, style: { height: `${h}%` }, title: `${shortDate(c.checked_at)} • ${ms(c.response_time)} • ${fmt(c.status)}` });
+      return el('span', { key: i, className: `is-${safeStatus(c.status)}`, style: { height: `${h}%` }, title: `${shortDate(c.checked_at)} • ${ms(c.response_time)} • ${fmt(c.status)}`, 'aria-hidden': 'true' });
     }));
   }
 

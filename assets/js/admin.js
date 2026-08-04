@@ -1,28 +1,12 @@
 (function () {
-  const root = document.getElementById('siteguard-uptime-root') || document.getElementById('sum-admin-root');
+  const root = document.getElementById('siteguard-uptime-root');
   if (!root || !window.wp || !window.wp.element || !window.SiteGuardAPI || !window.SiteGuardFormatters || !window.SiteGuardComponents) return;
 
   const el = window.wp.element.createElement;
   const { useEffect, useMemo, useState } = window.wp.element;
   const cfg = window.SUM_ADMIN || {};
-  const viewFromDom = root.getAttribute('data-view') || 'dashboard';
   const apiRoot = String(cfg.root || '').replace(/\/$/, '');
   const api = window.SiteGuardAPI.createApi(cfg);
-
-  const legacyPages = {
-    'sum-dashboard': 'dashboard',
-    'sum-monitors': 'monitors',
-    'sum-add-monitor': 'add-monitor',
-    'sum-incidents': 'incidents',
-    'sum-domains': 'domains',
-    'sum-ssl': 'ssl',
-    'sum-alerts': 'alerts',
-    'sum-content': 'monitors',
-    'sum-reports': 'reports',
-    'sum-groups': 'groups',
-    'sum-history': 'history',
-    'sum-settings': 'settings',
-  };
 
   const views = new Set([
     'dashboard', 'monitors', 'add-monitor', 'incidents', 'domains', 'ssl', 'alerts',
@@ -40,21 +24,18 @@
   function normalizeView(view) {
     let clean = String(view || 'dashboard').replace(/^#?\/?/, '');
     clean = clean.split('/')[0] || 'dashboard';
-    if (legacyPages[clean]) clean = legacyPages[clean];
-    if (clean === 'monitoring') return 'dashboard';
-    if (clean === 'status') return 'dashboard';
     return views.has(clean) && canOpenView(clean) ? clean : 'dashboard';
   }
 
   function currentHashView() {
     const rawHash = String(window.location.hash || '').replace(/^#\/?/, '');
     if (rawHash) return normalizeView(rawHash);
-    return normalizeView(cfg.defaultView || viewFromDom || 'dashboard');
+    return 'dashboard';
   }
 
   function pageUrl(view) {
     const clean = normalizeView(view);
-    const base = cfg.adminPageUrl || `${cfg.adminUrl || 'admin.php'}?page=${cfg.menuSlug || 'siteguard-uptime-monitor'}`;
+    const base = cfg.adminPageUrl || 'admin.php?page=siteguard-uptime-monitor';
     return `${base}#/${clean}`;
   }
 
@@ -63,7 +44,15 @@
     return Array.isArray(actions) ? actions : [actions];
   }
 
+  function requireSuccessfulAction(response) {
+    if (response && response.success === false) {
+      throw new Error(response.error || response.message || 'The action could not be completed.');
+    }
+    return response;
+  }
+
   const {
+    normalizeMonitorTarget,
     safeStatus,
     fmt,
     autoCheckValue,
@@ -123,7 +112,7 @@
       el('div', { className: 'sg-sidebar-bottom' },
         el('div', { className: 'sg-user-box' },
           el('div', { className: 'sg-avatar' }, initials(user.name)),
-          el('div', null, el('strong', null, user.name || 'Administrator'), el('small', null, `v${cfg.pluginVersion || '1.3.1'}`)),
+          el('div', null, el('strong', null, user.name || 'Administrator'), el('small', null, cfg.pluginVersion ? `v${cfg.pluginVersion}` : '')),
           canOpenView('settings') ? el('a', { href: pageUrl('settings'), title: 'Settings' }, '⋯') : null
         )
       )
@@ -201,71 +190,7 @@
     );
   }
 
-  const emptyForm = {
-    name: '', url: '', type: 'http', interval_minutes: 5, timeout_seconds: 10,
-    response_time_threshold_ms: 3000, accepted_status_codes: '200-399', http_method: 'GET', follow_redirects: true, retry_count: 1, retry_delay_ms: 250,
-    notifications_enabled: true, notification_email: '', description: '', tags: '', required_keyword: '', content_check_enabled: false,
-  };
-
-  function MonitorForm({ initial, onSaved, onCancel }) {
-    const [form, setForm] = useState(Object.assign({}, emptyForm, initial || {}));
-    const [error, setError] = useState('');
-    const [saving, setSaving] = useState(false);
-    const [groups, setGroups] = useState([]);
-    useEffect(() => { api('/groups?lite=1').then(setGroups).catch(() => {}); }, []);
-    function set(key, value) { setForm(Object.assign({}, form, { [key]: value })); }
-    function submit(e) {
-      e.preventDefault(); setSaving(true); setError('');
-      const requiredKeyword = String(form.type || 'http') === 'http' ? String(form.required_keyword || '').trim() : '';
-      const payload = Object.assign({}, form, {
-        required_keyword: requiredKeyword,
-        content_check_enabled: requiredKeyword.length > 0,
-        accepted_status_codes: String(form.accepted_status_codes || '200-399').trim(),
-        http_method: String(form.http_method || 'GET').toUpperCase(),
-        follow_redirects: !!form.follow_redirects,
-        retry_count: Number(form.retry_count || 0),
-        retry_delay_ms: Number(form.retry_delay_ms || 0),
-      });
-      api(form.id ? `/monitors/${form.id}` : '/monitors', { method: form.id ? 'PUT' : 'POST', body: payload })
-        .then((saved) => { setSaving(false); onSaved && onSaved(saved); })
-        .catch((err) => { setSaving(false); setError(err.message || 'Could not save the monitor.'); });
-    }
-    return el('form', { className: 'sg-form', onSubmit: submit },
-      error ? el('div', { className: 'sg-inline-error' }, error) : null,
-      el('div', { className: 'sg-form-grid' },
-        el(Field, { label: 'Monitor name' }, el('input', { value: form.name || '', onChange: (e) => set('name', e.target.value), required: true, placeholder: 'e.g. Homepage' })),
-        el(Field, { label: 'URL / host' }, el('input', { value: form.url || '', onChange: (e) => set('url', e.target.value), required: true, placeholder: form.type === 'tcp' ? 'example.com:443' : 'https://example.com' })),
-        el(Field, { label: 'Monitor type' }, el('select', { value: form.type || 'http', onChange: (e) => set('type', e.target.value) },
-          el('option', { value: 'http' }, 'HTTP/HTTPS'),
-          el('option', { value: 'ping' }, 'Ping / host'),
-          el('option', { value: 'tcp' }, 'TCP Port')
-        )),
-        el(Field, { label: 'Interval' }, el('select', { value: form.interval_minutes || 5, onChange: (e) => set('interval_minutes', Number(e.target.value)) },
-          [1, 5, 10, 30, 60].map((v) => el('option', { key: v, value: v }, `${v} min`))
-        )),
-        el(Field, { label: 'Timeout / seconds' }, el('input', { type: 'number', min: 1, max: 60, value: form.timeout_seconds || 10, onChange: (e) => set('timeout_seconds', Number(e.target.value)) })),
-        el(Field, { label: 'SLOW threshold / ms' }, el('input', { type: 'number', min: 0, value: form.response_time_threshold_ms || 0, onChange: (e) => set('response_time_threshold_ms', Number(e.target.value)) })),
-        form.type === 'http' ? el(Field, { label: 'Accepted HTTP codes', hint: 'Ranges and lists, e.g. 200-399 or 200,204,301,302,403.' }, el('input', { value: form.accepted_status_codes || '200-399', onChange: (e) => set('accepted_status_codes', e.target.value), placeholder: '200-399' })) : null,
-        form.type === 'http' ? el(Field, { label: 'HTTP method' }, el('select', { value: form.http_method || 'GET', onChange: (e) => set('http_method', e.target.value) },
-          el('option', { value: 'GET' }, 'GET'),
-          el('option', { value: 'HEAD' }, 'HEAD')
-        )) : null,
-        form.type === 'http' ? el(Field, { label: 'Retry count' }, el('input', { type: 'number', min: 0, max: 3, value: form.retry_count ?? 1, onChange: (e) => set('retry_count', Number(e.target.value)) })) : null,
-        form.type === 'http' ? el(Field, { label: 'Retry delay / ms' }, el('input', { type: 'number', min: 0, max: 5000, value: form.retry_delay_ms ?? 250, onChange: (e) => set('retry_delay_ms', Number(e.target.value)) })) : null,
-        form.type === 'http' ? el(Field, { label: 'Required keyword on page', hint: 'Optional. Uses a GET request automatically, even when the uptime method is HEAD, so the page body can be checked.' }, el('input', { value: form.required_keyword || '', onChange: (e) => set('required_keyword', e.target.value), placeholder: 'e.g. Contact, Pricing, SiteGuard' })) : null,
-        el(Field, { label: 'Notification email' }, el('input', { type: 'email', value: form.notification_email || '', onChange: (e) => set('notification_email', e.target.value), placeholder: 'alerts@example.com' })),
-        el(Field, { label: 'Tags' }, el('input', { value: form.tags || '', onChange: (e) => set('tags', e.target.value), placeholder: 'prod, client-a' })),
-        el(Field, { label: 'Group' }, el('select', { value: form.group_id || 0, onChange: (e) => set('group_id', Number(e.target.value)) }, el('option', { value: 0 }, 'No group'), groups.map((g) => el('option', { key: g.id, value: g.id }, g.name))))
-      ),
-      el(Field, { label: 'Description' }, el('textarea', { rows: 3, value: form.description || '', onChange: (e) => set('description', e.target.value), placeholder: 'Optional monitor description' })),
-      form.type === 'http' ? el('label', { className: 'sg-check' }, el('input', { type: 'checkbox', checked: !!form.follow_redirects, onChange: (e) => set('follow_redirects', e.target.checked) }), el('span', null, 'Follow HTTP redirects')) : null,
-      el('label', { className: 'sg-check' }, el('input', { type: 'checkbox', checked: !!form.notifications_enabled, onChange: (e) => set('notifications_enabled', e.target.checked) }), el('span', null, 'Enable email notifications for this monitor')),
-      el('div', { className: 'sg-form-actions' },
-        el(Button, { type: 'submit', disabled: saving }, saving ? 'Saving...' : 'Save monitor'),
-        onCancel ? el(Button, { variant: 'secondary', onClick: onCancel }, 'Cancel') : null
-      )
-    );
-  }
+  const { MonitorForm, monitorPayload, emptyForm } = window.SiteGuardMonitorForm;
 
   function MonitorRow({ monitor, selected, onSelect, onDetails, onEdit, onAction, onDelete }) {
     const [menu, setMenu] = useState(false);
@@ -328,7 +253,7 @@
     function runFilter() { setPage(1); monitorsLoad.load().catch(() => {}); }
     function toggle(id) { setSelected(selected.includes(id) ? selected.filter((x) => x !== id) : selected.concat(id)); }
     function action(monitor, path, message) {
-      return api(`/monitors/${monitor.id}/${path}`, { method: 'POST' }).then(() => { setToast({ message, type: 'success' }); reloadAll(); }).catch((e) => setToast({ message: e.message || 'Action error.', type: 'error' }));
+      return api(`/monitors/${monitor.id}/${path}`, { method: 'POST' }).then(requireSuccessfulAction).then(() => { setToast({ message, type: 'success' }); reloadAll(); }).catch((e) => setToast({ message: e.message || 'Action error.', type: 'error' }));
     }
     function remove(monitor) {
       setConfirm({ message: `Delete monitor "${monitor.name}" with its history?`, onConfirm: () => api(`/monitors/${monitor.id}`, { method: 'DELETE' }).then(() => { setConfirm(null); setToast({ message: 'Monitor deleted.', type: 'success' }); reloadAll(); }).catch((e) => setToast({ message: e.message, type: 'error' })) });
@@ -553,7 +478,7 @@
     const [toast, setToast] = useState(null);
     const m = load.data;
     function doAction(path, label) {
-      api(`/monitors/${id}/${path}`, { method: 'POST' }).then(() => { setToast({ message: label, type: 'success' }); load.load().catch(() => {}); }).catch((e) => setToast({ message: e.message, type: 'error' }));
+      api(`/monitors/${id}/${path}`, { method: 'POST' }).then(requireSuccessfulAction).then(() => { setToast({ message: label, type: 'success' }); load.load().catch(() => {}); }).catch((e) => setToast({ message: e.message, type: 'error' }));
     }
     const exportUrl = `${apiRoot}/export/checks/${id}?_wpnonce=${encodeURIComponent(cfg.nonce || '')}`;
     return el(Layout, {
@@ -1127,7 +1052,7 @@
       const onHash = () => setRoute(currentHashView());
       window.addEventListener('hashchange', onHash);
       if (!window.location.hash) {
-        window.location.hash = '#/' + normalizeView(cfg.defaultView || viewFromDom || 'dashboard');
+        window.location.hash = '#/dashboard';
       }
       return () => window.removeEventListener('hashchange', onHash);
     }, []);

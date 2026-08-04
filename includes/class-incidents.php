@@ -22,7 +22,11 @@ class SUM_Incidents {
             $open = $this->database->get_open_incident((int) $monitor_before['id']);
             if (!$open) {
                 $reason = $result['error_message'] ?? ('CONTENT_ERROR' === $current ? 'Content check failed.' : 'Monitor unavailable.');
-                $event['incident_id'] = $this->database->create_incident((int) $monitor_before['id'], (string) $reason);
+                $incident_id = $this->database->create_incident((int) $monitor_before['id'], (string) $reason);
+                if ($incident_id <= 0) {
+                    throw new RuntimeException('Could not create an incident for the failed monitor.');
+                }
+                $event['incident_id'] = $incident_id;
                 $event['opened'] = true;
             }
             return $event;
@@ -31,7 +35,9 @@ class SUM_Incidents {
         if (in_array($previous, $unhealthy, true) && in_array($current, $healthy, true)) {
             $open = $this->database->get_open_incident((int) $monitor_before['id']);
             if ($open) {
-                $this->database->resolve_incident((int) $open['id']);
+                if (!$this->database->resolve_incident((int) $open['id'])) {
+                    throw new RuntimeException('Could not resolve the monitor incident.');
+                }
                 $event['incident_id'] = (int) $open['id'];
                 $event['resolved'] = true;
             }

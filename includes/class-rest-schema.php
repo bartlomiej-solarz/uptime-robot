@@ -67,10 +67,10 @@ class SUM_REST_Schema {
 
     public static function monitor_write_args(): array {
         return [
-            'name' => ['type' => 'string', 'required' => true, 'sanitize_callback' => 'sanitize_text_field'],
-            'url' => ['type' => 'string', 'required' => true, 'sanitize_callback' => 'sanitize_text_field'],
+            'name' => ['type' => 'string', 'required' => true, 'maxLength' => 190, 'sanitize_callback' => 'sanitize_text_field'],
+            'url' => ['type' => 'string', 'required' => true, 'maxLength' => 2048, 'sanitize_callback' => 'sanitize_text_field'],
             'type' => ['type' => 'string', 'required' => false, 'default' => 'http', 'enum' => ['http', 'ping', 'tcp'], 'sanitize_callback' => 'sanitize_key'],
-            'interval_minutes' => ['type' => 'integer', 'required' => false, 'default' => 5, 'enum' => [1, 5, 10, 30, 60], 'sanitize_callback' => 'absint'],
+            'interval_minutes' => ['type' => 'integer', 'required' => false, 'default' => 5, 'minimum' => 5, 'enum' => [5, 10, 30, 60], 'sanitize_callback' => 'absint'],
             'timeout_seconds' => ['type' => 'integer', 'required' => false, 'default' => 10, 'minimum' => 1, 'maximum' => 60, 'sanitize_callback' => 'absint'],
             'response_time_threshold_ms' => ['type' => 'integer', 'required' => false, 'minimum' => 0, 'maximum' => 120000, 'sanitize_callback' => 'absint'],
             'accepted_status_codes' => [
@@ -84,7 +84,18 @@ class SUM_REST_Schema {
             'follow_redirects' => ['type' => 'boolean', 'required' => false, 'default' => true],
             'retry_count' => ['type' => 'integer', 'required' => false, 'default' => 1, 'minimum' => 0, 'maximum' => 3, 'sanitize_callback' => 'absint'],
             'retry_delay_ms' => ['type' => 'integer', 'required' => false, 'default' => 250, 'minimum' => 0, 'maximum' => 5000, 'sanitize_callback' => 'absint'],
+            'notifications_enabled' => ['type' => 'boolean', 'required' => false, 'default' => true],
             'notification_email' => ['type' => 'string', 'required' => false, 'sanitize_callback' => 'sanitize_email', 'validate_callback' => [self::class, 'validate_optional_email']],
+            'description' => ['type' => 'string', 'required' => false, 'sanitize_callback' => 'sanitize_textarea_field'],
+            'tags' => ['type' => 'string', 'required' => false, 'sanitize_callback' => 'sanitize_text_field'],
+            'content_check_enabled' => ['type' => 'boolean', 'required' => false, 'default' => false],
+            'required_keyword' => ['type' => 'string', 'required' => false, 'maxLength' => 500, 'sanitize_callback' => 'sanitize_textarea_field'],
+            'forbidden_keyword' => ['type' => 'string', 'required' => false, 'maxLength' => 500, 'sanitize_callback' => 'sanitize_textarea_field'],
+            'content_case_sensitive' => ['type' => 'boolean', 'required' => false, 'default' => false],
+            'content_error_mode' => ['type' => 'string', 'required' => false, 'default' => 'content_error', 'sanitize_callback' => 'sanitize_key'],
+            'client_name' => ['type' => 'string', 'required' => false, 'sanitize_callback' => 'sanitize_text_field'],
+            'group_id' => ['type' => 'integer', 'required' => false, 'default' => 0, 'minimum' => 0, 'sanitize_callback' => 'absint'],
+            'assigned_user_ids' => ['type' => 'string', 'required' => false, 'sanitize_callback' => 'sanitize_text_field'],
         ];
     }
 
@@ -147,19 +158,8 @@ class SUM_REST_Schema {
             'description' => ['type' => 'string', 'required' => false, 'sanitize_callback' => 'sanitize_textarea_field'],
             'color' => ['type' => 'string', 'required' => false, 'sanitize_callback' => 'sanitize_hex_color'],
             'client_name' => ['type' => 'string', 'required' => false, 'sanitize_callback' => 'sanitize_text_field'],
-        ];
-    }
-
-    public static function group_monitors_args(): array {
-        return array_merge(self::id_arg(), [
             'monitors' => ['type' => 'array', 'required' => false, 'items' => ['type' => 'integer']],
-        ]);
-    }
-
-    public static function group_monitor_id_args(): array {
-        return array_merge(self::id_arg(), [
-            'monitor_id' => ['type' => 'integer', 'required' => true, 'minimum' => 1, 'sanitize_callback' => 'absint'],
-        ]);
+        ];
     }
 
     public static function pagination_args(int $maximum = 100, int $default = 10): array {

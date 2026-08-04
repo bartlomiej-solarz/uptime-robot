@@ -18,9 +18,12 @@ class SUM_Mail_Settings {
     }
 
     public static function from_name(SUM_Database $database): string {
-        $name = sanitize_text_field((string) $database->get_setting('mail_from_name', (string) get_bloginfo('name')));
+        $name = sanitize_text_field((string) $database->get_setting('mail_from_name', ''));
         $name = trim((string) preg_replace('/[\r\n]+/', ' ', $name));
-        return $name ?: 'SiteGuard';
+        if ('' === $name) {
+            $name = sanitize_text_field((string) get_bloginfo('name'));
+        }
+        return '' !== $name ? $name : 'SiteGuard';
     }
 
     public static function from_email(SUM_Database $database): string {

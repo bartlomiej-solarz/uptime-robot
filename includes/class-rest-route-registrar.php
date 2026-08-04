@@ -45,13 +45,12 @@ class SUM_REST_Route_Registrar {
             ],
         ]);
 
-
         register_rest_route(SUM_REST_NAMESPACE, '/run', [
-            'methods' => [WP_REST_Server::READABLE, WP_REST_Server::CREATABLE],
+            'methods' => WP_REST_Server::CREATABLE,
             'callback' => [$controller, 'run_cron'],
             'permission_callback' => '__return_true',
             'args' => [
-                'token' => ['type' => 'string', 'required' => true, 'sanitize_callback' => 'sanitize_text_field'],
+                'token' => ['type' => 'string', 'required' => false, 'sanitize_callback' => 'sanitize_text_field'],
             ],
         ]);
 
@@ -98,10 +97,19 @@ class SUM_REST_Route_Registrar {
             ],
         ]);
 
-        foreach (['check-now', 'pause', 'resume', 'duplicate', 'reset-uptime', 'check-domain', 'check-ssl'] as $action) {
-            register_rest_route(SUM_REST_NAMESPACE, '/monitors/(?P<id>\d+)/' . $action, [
+        $monitor_actions = [
+            'check-now' => 'check_now',
+            'pause' => 'pause',
+            'resume' => 'resume',
+            'duplicate' => 'duplicate',
+            'reset-uptime' => 'reset_uptime',
+            'check-domain' => 'check_domain',
+            'check-ssl' => 'check_ssl',
+        ];
+        foreach ($monitor_actions as $route => $callback) {
+            register_rest_route(SUM_REST_NAMESPACE, '/monitors/(?P<id>\d+)/' . $route, [
                 'methods' => WP_REST_Server::CREATABLE,
-                'callback' => [$controller, str_replace('-', '_', $action)],
+                'callback' => [$controller, $callback],
                 'permission_callback' => [$controller, 'can_edit'],
                 'args' => SUM_REST_Schema::id_arg(),
             ]);
@@ -162,25 +170,11 @@ class SUM_REST_Route_Registrar {
             [ 'methods' => WP_REST_Server::EDITABLE, 'callback' => [$controller, 'update_group'], 'permission_callback' => [$controller, 'can_edit'], 'args' => array_merge(SUM_REST_Schema::id_arg(), SUM_REST_Schema::group_write_args()) ],
             [ 'methods' => WP_REST_Server::DELETABLE, 'callback' => [$controller, 'delete_group'], 'permission_callback' => [$controller, 'can_edit'], 'args' => SUM_REST_Schema::id_arg() ],
         ]);
-        register_rest_route(SUM_REST_NAMESPACE, '/groups/(?P<id>\d+)/monitors', [
-            'methods' => WP_REST_Server::CREATABLE,
-            'callback' => [$controller, 'assign_group_monitors'],
-            'permission_callback' => [$controller, 'can_edit'],
-            'args' => SUM_REST_Schema::group_monitors_args(),
-        ]);
-        register_rest_route(SUM_REST_NAMESPACE, '/groups/(?P<id>\d+)/monitors/(?P<monitor_id>\d+)', [
-            'methods' => WP_REST_Server::DELETABLE,
-            'callback' => [$controller, 'remove_group_monitor'],
-            'permission_callback' => [$controller, 'can_edit'],
-            'args' => SUM_REST_Schema::group_monitor_id_args(),
-        ]);
         register_rest_route(SUM_REST_NAMESPACE, '/reports', [
-            [ 'methods' => WP_REST_Server::READABLE, 'callback' => [$controller, 'get_reports'], 'permission_callback' => [$controller, 'can_view_reports'], 'args' => SUM_REST_Schema::pagination_args(50, 10) ],
-            [ 'methods' => WP_REST_Server::CREATABLE, 'callback' => [$controller, 'create_report'], 'permission_callback' => [$controller, 'can_manage_reports'], 'args' => SUM_REST_Schema::report_request_args() ],
-        ]);
-        register_rest_route(SUM_REST_NAMESPACE, '/reports/schedule', [
-            [ 'methods' => WP_REST_Server::READABLE, 'callback' => [$controller, 'get_report_schedule'], 'permission_callback' => [$controller, 'can_view_reports'] ],
-            [ 'methods' => WP_REST_Server::EDITABLE, 'callback' => [$controller, 'save_report_schedule'], 'permission_callback' => [$controller, 'can_manage_reports'], 'args' => SUM_REST_Schema::report_schedule_args() ],
+            'methods' => WP_REST_Server::READABLE,
+            'callback' => [$controller, 'get_reports'],
+            'permission_callback' => [$controller, 'can_view_reports'],
+            'args' => SUM_REST_Schema::pagination_args(50, 10),
         ]);
         register_rest_route(SUM_REST_NAMESPACE, '/reports/schedules', [
             [ 'methods' => WP_REST_Server::READABLE, 'callback' => [$controller, 'get_report_schedules'], 'permission_callback' => [$controller, 'can_view_reports'] ],
@@ -233,6 +227,5 @@ class SUM_REST_Route_Registrar {
         ]);
 
     }
-
 
 }

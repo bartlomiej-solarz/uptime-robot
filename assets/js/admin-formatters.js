@@ -1,4 +1,12 @@
 (function (window) {
+  function normalizeMonitorTarget(value, type) {
+    let target = String(value || '').trim();
+    if (String(type || 'http') === 'http' && target && !/^[a-z][a-z0-9+.-]*:\/\//i.test(target)) {
+      target = target.startsWith('//') ? `https:${target}` : `https://${target.replace(/^\/+/, '')}`;
+    }
+    return String(type || '') === 'tcp' ? target.replace(/^tcp:\/\//i, '') : target;
+  }
+
   function safeStatus(status) {
     return String(status || 'unknown').toLowerCase().replace(/_/g, '-');
   }
@@ -101,6 +109,7 @@
   }
 
   window.SiteGuardFormatters = {
+    normalizeMonitorTarget,
     safeStatus,
     fmt,
     autoCheckValue,
